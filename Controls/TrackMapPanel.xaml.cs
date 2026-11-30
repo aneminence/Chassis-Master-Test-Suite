@@ -73,6 +73,8 @@ public partial class TrackMapPanel : UserControl
     private readonly List<TrackLayer> _tracks = new();
     private int? _selectedTrackSourceIndex;
     private object _liveTrackIdentity = new();
+    private IReadOnlyList<TrackLayer>? _live3DTracks;
+    internal Func<VehicleSample?>? ReadLiveSample { get; set; }
     private List<double>? _liveXs, _liveYs;
     private (double South, double North, double West, double East) _liveBounds;
     private int _liveStride;
@@ -147,7 +149,7 @@ public partial class TrackMapPanel : UserControl
         InitializeComponent();
 
         BuildPlot();
-        _map3D = new TrackMap3DController(Map3DWebView);
+        _map3D = new TrackMap3DController(Map3DWebView) { ReadLiveSample = () => ReadLiveSample?.Invoke() };
         _map3D.StatusChanged += message => Dispatcher.Invoke(() => Show3DStatus(message));
         _map3D.ManualDrag += () => Dispatcher.Invoke(() => FollowVehicleCheck.IsChecked = false);
         _map3D.GateSelected += id => Dispatcher.Invoke(() => GateStore.Instance.Select(id));
@@ -234,7 +236,7 @@ public partial class TrackMapPanel : UserControl
     /// <summary>
     /// 当前载入的样本条数。
     /// </summary>
-    public int SampleCount => _samples.Count;
+    public int SampleCount => _live3DTracks is { } live ? live[0].Samples.Count : _samples.Count;
 
     /// <summary>
     /// 用户在轨迹上点选样本时触发（供曲线光标 / Dashboard 同步）。
@@ -404,10 +406,22 @@ public partial class TrackMapPanel : UserControl
             return;
         }
 
+        if (_is3DMode && valid.Count == 1 && valid[0].IsLive && valid[0].IsVisible)
+        {
+            // The WebView owns this view. Keep the latest snapshot for Fit, picking
+            // and one ScottPlot rebuild on return to 2D.
+            bool firstLiveScene = _live3DTracks is null;
+            _live3DTracks = valid;
+            _map3D?.SetTracks(valid);
+            if (firstLiveScene) PushGatesTo3D();
+            return;
+        }
+        bool leftLive3D = _live3DTracks is not null;
+        _live3DTracks = null;
         // Offline UI timer (~10 Hz) re-presents the same OfflineFileSet samples.
         // Rebuilding a multi-million-point track that often freezes the UI — skip
         // when layer identity (sample list refs + name/color) is unchanged.
-        if (AreSameTracks(valid, _tracks) && _hasData && _projection is not null)
+        if (!leftLive3D && AreSameTracks(valid, _tracks) && _hasData && _projection is not null)
         {
             _map3D?.SetTracks(valid);
             return;
@@ -417,7 +431,7 @@ public partial class TrackMapPanel : UserControl
         var countDelta = total - _samples.Count;
 
         var isBigChange =
-            countDelta < 0
+            leftLive3D || countDelta < 0
             || countDelta > 500
             || _projectionAnchor is null
             || valid.Count != _tracks.Count
@@ -549,10 +563,11 @@ public partial class TrackMapPanel : UserControl
     {
         get
         {
-            foreach (var track in _tracks)
+            var tracks = _live3DTracks ?? _tracks;
+            foreach (var track in tracks)
                 if (track.SourceIndex == _selectedTrackSourceIndex)
                     return track;
-            return _selectedTrackSourceIndex is null && _tracks.Count > 0 ? _tracks[0] : null;
+            return _selectedTrackSourceIndex is null && tracks.Count > 0 ? tracks[0] : null;
         }
     }
 
@@ -561,6 +576,7 @@ public partial class TrackMapPanel : UserControl
     /// </summary>
     public void Clear()
     {
+        _live3DTracks = null;
         _liveTrackIdentity = new();
         ClearRunHighlights();
         _tracks.Clear();
@@ -707,10 +723,11 @@ public partial class TrackMapPanel : UserControl
 
     private void CenterCurrentVehicle(bool send3DCursor = true)
     {
+        if (_is3DMode && (_live3DTracks is not null || (_tracks.Count == 1 && _tracks[0].IsLive))) return;
         if (FollowVehicleCheck?.IsChecked != true) return;
         var sample = _cursorSample ?? _samples.LastOrDefault(TrackProjection.IsValidGps);
         if (sample is null || !TrackProjection.IsValidGps(sample) || !IsSampleVisible(sample)) return;
-        if (send3DCursor) _map3D?.SetCursor(sample);
+        if (send3DCursor && _is3DMode && _compareCursors.Count == 0) _map3D?.SetCursor(sample);
         if (_is3DMode) return;
         if (_projection is null) return;
         _userHasAdjustedView = true;
@@ -760,6 +777,11 @@ public partial class TrackMapPanel : UserControl
         PushGatesTo3D();
         if (!use3D)
         {
+            if (_live3DTracks is { } live)
+            {
+                _live3DTracks = null;
+                Rebuild(live);
+            }
             UpdateCursorMarker(refresh: true);
             _tileLayer?.Invalidate(force: true);
         }
@@ -813,6 +835,7 @@ public partial class TrackMapPanel : UserControl
 
         _runHighlights = next;
         _selectedRunNumber = selectedRunNumber;
+        if (_live3DTracks is not null) return;
         RedrawRunHighlights();
         RedrawGates();
     }
@@ -2414,7 +2437,9 @@ public partial class TrackMapPanel : UserControl
                 continue;
             var draw = EnsureHeading(g);
             var (lat0, lon0, lat1, lon1) = GateCrossing.GetGateEndpointsLatLon(draw);
-            var alt = ResolveGateAltitudeMeters(g.Latitude, g.Longitude);
+            // The live renderer resolves recorded heights against its current line;
+            // the hidden 2D snapshot can belong to an earlier segment.
+            var alt = _live3DTracks is null ? ResolveGateAltitudeMeters(g.Latitude, g.Longitude) : 0;
             var color = string.IsNullOrWhiteSpace(g.ColorHex) ? "#3FBF6F" : g.ColorHex;
             dtos.Add(new TrackMap3DController.GateDto(
                 g.Id.ToString("N"),

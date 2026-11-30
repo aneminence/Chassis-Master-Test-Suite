@@ -435,6 +435,8 @@ bin\Debug\net10.0-windows\Recordings\CMTS_yyyyMMdd_HHmmss.vbo
 
 ### 8. Track Map 与 Gate（2D / 3D）
 
+单车在线时，3D 地图的小黄车随最新定位移动。勾选 **Follow vehicle** 后，中键拖动可绕车观察，地平线保持水平。选择 **Ground** 时直接贴地显示。只有选择记录高度且轨迹缺少有效高度时，左下角才会提示已改用贴地显示。
+
 - 实时/离线轨迹同步曲线光标与 Dashboard；**2D / 3D 可切换**（3D 经 Cesium WebView2）。  
 - 工具栏**两行、靠右对齐**：Follow（跟随/居中当前车）、2D·3D、Basemap、瓦片图源等；标题栏最右侧为面板最大化。  
 - **Gate 操作**叠在地图视口 **左上角**，位于 **Gates 图例上方**（避免叠在一起）。  

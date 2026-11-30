@@ -41,6 +41,7 @@
   let followVehicle = false;
   let followCameraActive = false;
   let followCameraInputs;
+  let previousOrbitAxis;
   let followPanStart;
   let followPanLast;
   let followPanDragged = false;
@@ -72,8 +73,9 @@
       window.chrome.webview.postMessage({ type, message });
   }
 
-  function setNotice(message) {
-    notice.textContent = message || "";
+  function setNotice(message, atEdge = false) {
+    if (notice.textContent !== (message || "")) notice.textContent = message || "";
+    notice.classList.toggle("altitude-fallback", atEdge && !!message);
     notice.style.display = message ? "block" : "none";
   }
 
@@ -148,7 +150,7 @@
     trackRenderKeys.clear();
   }
 
-  function updateTracks() {
+  function updateTracks(keep = 0) {
     if (!viewer) return;
 
     viewer.scene.verticalExaggeration = 1;
@@ -162,7 +164,7 @@
 
     let drawable = 0;
     let missingAltitude = 0;
-    const nextEntityIds = new Set();
+    const nextEntityIds = keep ? trackEntityIds : new Set();
     let geometryChanged = false;
     const datasetKey = (sceneState.tracks || []).map(track => {
       const first = track.points && track.points.length ? track.points[0] : [];
@@ -170,12 +172,11 @@
     }).join("|");
     for (const track of sceneState.tracks || []) {
       if (track.isVisible === false) continue;
-      if (!track.points || track.points.length < 2) continue;
+      if (!track.points || track.points.length < (track.isLive ? 1 : 2)) continue;
       drawable++;
       if (!track.hasAltitude) missingAltitude++;
       const ground = trackUsesGroundHeights(track);
-      const chunks = trackChunks(track.points, ground);
-      chunks.forEach((points, chunkIndex) => {
+      const drawChunk = (points, chunkIndex) => {
         const trackId = `track-${track.id}-${chunkIndex}`;
         nextEntityIds.add(trackId);
         const key = JSON.stringify([ground, track.color, points]);
@@ -201,32 +202,49 @@
           entity.polyline.material = color;
         }
         trackRenderKeys.set(trackId, key);
-      });
-    }
-
-    for (const id of trackEntityIds) {
-      if (!nextEntityIds.has(id)) {
-        viewer.entities.removeById(id);
-        trackRenderKeys.delete(id);
-        geometryChanged = true;
+      };
+      if (track.isLive) {
+        // Chunk by stable display indices, with one shared endpoint. Rebuild
+        // only the open tail, including the previous edge when it is replaced.
+        const span = maxGroundChunkPoints - 1;
+        const firstChunk = Math.floor(Math.max(0, keep - 1) / span);
+        for (let i = firstChunk; i * span < track.points.length - 1; i++) {
+          const block = track.points.slice(i * span, (i + 1) * span + 1);
+          const [points] = trackChunks(block, ground);
+          if (points) drawChunk(points, i);
+          else if (keep) {
+            const id = `track-${track.id}-${i}`;
+            if (nextEntityIds.delete(id)) {
+              viewer.entities.removeById(id);
+              trackRenderKeys.delete(id);
+              geometryChanged = true;
+            }
+          }
+        }
+      } else {
+        trackChunks(track.points, ground).forEach(drawChunk);
       }
     }
-    // Remove leftover S/E endpoint markers from prior builds.
-    const staleEnds = [];
-    for (const entity of viewer.entities.values) {
-      if (!entity || !entity.id) continue;
-      const id = String(entity.id);
-      if (id.indexOf("start-") === 0 || id.indexOf("end-") === 0) staleEnds.push(id);
-    }
-    for (const id of staleEnds) {
-      viewer.entities.removeById(id);
-      nextEntityIds.delete(id);
+
+    if (!keep) {
+      for (const id of trackEntityIds) {
+        if (!nextEntityIds.has(id)) {
+          viewer.entities.removeById(id);
+          trackRenderKeys.delete(id);
+          geometryChanged = true;
+        }
+      }
+      // A full scene can still contain endpoint markers from an earlier build.
+      for (const entity of [...viewer.entities.values]) {
+        if (typeof entity.id === "string" && (entity.id.startsWith("start-") || entity.id.startsWith("end-")))
+          viewer.entities.removeById(entity.id);
+      }
     }
     trackEntityIds = nextEntityIds;
     if (geometryChanged) trackRenderRevision++;
     // Visibility changes must also remove an existing cursor from a hidden file.
-    if (cursorPoint) setCursor(cursorPoint);
-    if (compareCursorPoints.length) setCursors(compareCursorPoints);
+    if (!keep && cursorPoint) setCursor(cursorPoint);
+    if (!keep && compareCursorPoints.length) setCursors(compareCursorPoints);
 
     if (!drawable) {
       setNotice(text.waiting);
@@ -234,7 +252,7 @@
       viewer.scene.requestRender();
       return;
     }
-    setNotice(missingAltitude ? text.missing(missingAltitude) : "");
+    setNotice(mode === "recorded" && missingAltitude ? text.missing(missingAltitude) : "", true);
     if (datasetKey !== lastDatasetKey) fit();
     lastDatasetKey = datasetKey;
     updateGates();
@@ -376,11 +394,11 @@
 
   function updateGates() {
     if (!viewer) return;
-    const key = JSON.stringify([gateState, sceneState.altitudeMode, trackRenderRevision]);
+    const clampToGround = isGroundMode() || !(sceneState.tracks || []).some(t => t.hasAltitude);
+    const key = JSON.stringify([gateState, sceneState.altitudeMode, clampToGround ? null : trackRenderRevision]);
     if (key === lastGateRenderKey) return;
     lastGateRenderKey = key;
     const next = new Set();
-    const clampToGround = isGroundMode() || !(sceneState.tracks || []).some(t => t.hasAltitude);
     // Labels share the absolute bar height in both altitude modes.
     const labelLift = 3;
     for (const gate of gateState || []) {
@@ -454,8 +472,10 @@
   // Resolve the decimated segment by original index: bounded work per cursor,
   // and correct altitude at self intersections of the recorded trajectory.
   function cursorTrack(point, track) {
-    if (!track || !Number.isFinite(point.sampleIndex) || point.sampleIndex < 0) return track;
+    if (!track) return track;
     const points = track.points || [];
+    if (point.live) return { ...track, points: points.slice(-5) };
+    if (!Number.isFinite(point.sampleIndex) || point.sampleIndex < 0) return track;
     if (!points.length || !Number.isFinite(points[0][3])) return track;
     let low = 0, high = points.length;
     while (low < high) {
@@ -473,7 +493,10 @@
     }
     followPanStart = followPanLast = undefined;
     followPanDragged = false;
-    if (followCameraActive) viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+    if (followCameraActive) {
+      viewer.camera.constrainedAxis = previousOrbitAxis;
+      viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+    }
     followCameraActive = false;
   }
 
@@ -535,8 +558,11 @@
       // No offset: Cesium preserves the current world camera pose on entry.
       // The new reference-frame origin becomes the orbit pivot (the vehicle).
       camera.lookAtTransform(frame);
+      previousOrbitAxis = camera.constrainedAxis;
+      camera.constrainedAxis = Cesium.Cartesian3.UNIT_Z;
       configureFollowInputs();
       followCameraActive = true;
+      levelFollowHorizon();
       return;
     }
     const position = Cesium.Cartesian3.clone(camera.position);
@@ -547,6 +573,21 @@
     Cesium.Cartesian3.clone(direction, camera.direction);
     Cesium.Cartesian3.clone(up, camera.up);
     Cesium.Cartesian3.cross(camera.direction, camera.up, camera.right);
+  }
+
+  function levelFollowHorizon() {
+    if (!followCameraActive) return;
+    // The camera is in vehicle-local east/north/up. Its screen-right vector
+    // must be horizontal even after an off-centre orbit or camera inertia.
+    const { direction, right, up } = viewer.camera;
+    const horizontal = Math.hypot(direction.x, direction.y);
+    if (horizontal < 1e-6) return; // A vertical view has no unique horizon.
+    const x = direction.y / horizontal, y = -direction.x / horizontal;
+    if (Math.abs(right.x - x) + Math.abs(right.y - y) + Math.abs(right.z) < 1e-10) return;
+    right.x = x;
+    right.y = y;
+    right.z = 0;
+    Cesium.Cartesian3.cross(right, direction, up);
   }
 
   function setFollowVehicle(enabled) {
@@ -612,7 +653,7 @@
     // Ground box positions are relative to the very same terrain as the draped
     // track. Recorded boxes use the rendered segment, not a separate altitude.
     const trackHeight = useGround ? 0
-      : (track && trackDisplayHeightNear(point.longitude, point.latitude, [track]))
+      : (!point.live && track ? trackDisplayHeightNear(point.longitude, point.latitude, [track]) : undefined)
         ?? (point.altitude + recordedTrackLiftMeters);
     // Cesium BoxGeometryUpdater adds half the box height for non-NONE height
     // references. Relative height therefore specifies the bottom, not the center.
@@ -885,13 +926,24 @@
         return previous && previous.isVisible !== track.isVisible;
       });
       // Hiding a file must also stop picking its old geometry during camera motion.
-      if (cameraMoving && !chaseVehicle && !followVehicle && !modeChanged && !visibilityChanged) {
+      if (cameraMoving && !chaseVehicle && !followVehicle && !modeChanged && !visibilityChanged
+          && !(next.tracks || []).some(track => track.isLive)) {
         pendingTrackPayload = next;
       } else {
         sceneState = next;
         pendingTrackPayload = undefined;
         updateTracks();
       }
+    } else if (data.type === "trackAppend") {
+      const track = sceneState.tracks[0];
+      if (sceneState.sceneRevision !== data.baseRevision || !track?.isLive || data.keep > track.points.length) {
+        post("resyncTracks", "");
+        return;
+      }
+      track.points.length = data.keep;
+      for (const point of data.points) track.points.push(point);
+      sceneState.sceneRevision = data.sceneRevision;
+      updateTracks(data.keep);
     } else if (data.type === "imagery") {
       setImagery(data.payload);
     } else if (data.type === "followVehicle") {
@@ -901,6 +953,14 @@
       viewer.scene.requestRender();
     } else if (data.type === "chaseVehicle") {
       setChaseVehicle(!!data.enabled);
+    } else if (data.type === "liveCursor") {
+      // One outstanding live pose at most. The next host tick samples the head
+      // again after this frame, so a slow GPU never builds a queue of old poses.
+      const unsubscribe = viewer.scene.postRender.addEventListener(() => {
+        unsubscribe();
+        window.chrome.webview.postMessage({ type: "liveCursorDrawn", id: data.id });
+      });
+      setCursor(data.payload);
     } else if (data.type === "cursor") {
       setCursor(interpolatePlaybackPoint(data.payload, data.next, data.fraction), data.transitionMs);
     } else if (data.type === "finishCursor") {
@@ -961,6 +1021,7 @@
       maximumRenderTimeChange: Number.POSITIVE_INFINITY
     });
     viewer.scene.preUpdate.addEventListener(() => advanceCursorAnimation(performance.now()));
+    viewer.scene.preRender.addEventListener(levelFollowHorizon);
     // FXAA avoids the GPU bandwidth cost of multisample rendering.
     viewer.scene.postProcessStages.fxaa.enabled = true;
     // Ground tracks/gates are draped; recorded tracks keep their absolute altitude.

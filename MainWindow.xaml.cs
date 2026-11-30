@@ -106,7 +106,7 @@ public partial class MainWindow : Window
 
     private bool _playbackResumeAfterScrub;
 
-    private VehicleSample? _latestSample;
+    private volatile VehicleSample? _latestSample;
 
     /// <summary>true = 线下模式（VBO）；false = 线上模式。</summary>
     private bool _isOfflineMode;
@@ -317,6 +317,9 @@ public partial class MainWindow : Window
         };
 
         TrackMapPanelControl.SampleSelected += ApplyCursorFromTrackSample;
+        TrackMapPanelControl.ReadLiveSample = () =>
+            !_isOfflineMode && !_historyOfflineMode && !IsCompareModeActive
+            && _cursorSourcePlot?.CursorX is null && _liveRoster.Count <= 1 ? _latestSample : null;
         DashboardPanelControl.VehicleSummaryClicked += OnVehicleSummaryClicked;
         DashboardPanelControl.MaximizeToggleRequested += () => ToggleWorkspaceMaximize(WorkspacePanelKind.Dashboard);
         TestResultsPanelControl.MaximizeToggleRequested += () => ToggleWorkspaceMaximize(WorkspacePanelKind.TestResults);

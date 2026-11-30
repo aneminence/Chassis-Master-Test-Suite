@@ -10,7 +10,7 @@ public sealed class TrackUpdateGate
     private TrackUpdateStamp[] _sent = Array.Empty<TrackUpdateStamp>();
     private long _lastSentAt;
 
-    public bool TryAccept(IReadOnlyList<TrackUpdateStamp> current, long nowMilliseconds)
+    public bool TryAccept(IReadOnlyList<TrackUpdateStamp> current, long nowMilliseconds, int liveIntervalMs = 1000)
     {
         var sameSources = current.Count == _sent.Length && current.Count > 0;
         var unchanged = sameSources;
@@ -25,7 +25,7 @@ public sealed class TrackUpdateGate
                 && a.Color == b.Color && a.IsLive == b.IsLive;
             unchanged &= a.Equals(b);
         }
-        if (unchanged || (sameSources && live && nowMilliseconds - _lastSentAt < 1_000))
+        if (unchanged || (sameSources && live && nowMilliseconds - _lastSentAt < liveIntervalMs))
             return false;
         _sent = current.ToArray();
         _lastSentAt = nowMilliseconds;

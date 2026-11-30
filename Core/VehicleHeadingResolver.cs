@@ -67,6 +67,17 @@ public sealed class VehicleHeadingResolver
         return heading;
     }
 
+    internal static double ResolveLive(VehicleSample sample, VehicleSample? previous, double? heldHeading)
+    {
+        if (TryBodyHeading(sample, out var heading)) return heading;
+        var speed = sample.Channels.TryGetValue(ChannelIds.Velocity, out var measured) ? measured : sample.SpeedKph;
+        if (Math.Abs(speed) >= MinimumCourseSpeedKph && TryCourseHeading(sample, out heading)) return heading;
+        bool inferMotion = sample.Channels.ContainsKey(MissingSpeedKey);
+        if (previous is not null && (inferMotion || Math.Abs(speed) >= MinimumCourseSpeedKph)
+            && TryBearing(previous, sample, out heading, inferMotion, allowLongInterval: true)) return heading;
+        return heldHeading ?? (TryCourseHeading(sample, out heading) ? heading : 0);
+    }
+
     private static bool TryBodyHeading(VehicleSample sample, out double heading)
     {
         var channels = sample.Channels;

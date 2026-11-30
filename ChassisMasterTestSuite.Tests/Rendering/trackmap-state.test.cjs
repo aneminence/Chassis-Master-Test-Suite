@@ -66,6 +66,37 @@ test("ordinary camera motion still applies only the newest deferred scene", () =
   assert.equal(state.rebuilds, 1);
 });
 
+test("a live pose snaps immediately and acknowledges its ID only after drawing", () => {
+  const context = vm.createContext({});
+  vm.runInContext(`
+    let onFrame, displayed, acknowledgements = [];
+    const viewer = { scene: { postRender: { addEventListener(f) {
+      onFrame = f; return () => onFrame = undefined;
+    } } } };
+    const window = { chrome: { webview: { postMessage: m => acknowledgements.push(m.id) } } };
+    function setCursor(point, transition = 0) { displayed = [point.longitude, transition]; }
+    ${handler}
+    handleMessage({ data: { type: 'liveCursor', id: 4, payload: { longitude: 31.2 } } });
+  `, context);
+  assert.equal(vm.runInContext("JSON.stringify(displayed)", context), "[31.2,0]");
+  assert.equal(vm.runInContext("acknowledgements.length", context), 0);
+  assert.equal(vm.runInContext("onFrame(); JSON.stringify(acknowledgements)", context), "[4]");
+  assert.equal(vm.runInContext("onFrame", context), undefined);
+});
+
+test("live tail replaces the provisional endpoint and keeps picking on the new revision during orbit", () => {
+  const scene = createScene();
+  scene.receive({ data: { type: "tracks", payload: { altitudeMode: "ground", sceneRevision: 3,
+    tracks: [{ id: 0, isLive: true, points: [[1,2,0,0], [2,3,0,11]] }] } } });
+  scene.receive({ data: { type: "trackAppend", baseRevision: 3, sceneRevision: 4, keep: 1,
+    points: [[3,4,0,12], [4,5,0,13]] } });
+  scene.finishMove();
+  const state = JSON.parse(scene.snapshot());
+  assert.equal(state.sceneState.sceneRevision, 4);
+  assert.deepEqual(state.sceneState.tracks[0].points.map(p => p[3]), [0,12,13]);
+  assert.equal(state.rebuilds, 2);
+});
+
 test("hide applies immediately during camera motion and cancels the stale deferred scene", () => {
   const scene = createScene();
   scene.receive({ data: { type: "tracks", payload: { tracks: [{ id: 0, isVisible: false }], altitudeMode: "ground" } } });
@@ -224,7 +255,7 @@ test("map reports ready before a pending terrain request completes", () => {
   const messages = [];
   const event = { addEventListener() {} };
   const scene = {
-    preUpdate: event, postProcessStages: { fxaa: {} }, globe: { tileLoadProgressEvent: event },
+    preUpdate: event, preRender: event, postProcessStages: { fxaa: {} }, globe: { tileLoadProgressEvent: event },
     skyBox: {}, sun: {}, moon: {}, skyAtmosphere: {}, fog: {},
     screenSpaceCameraController: {}, canvas: { addEventListener() {} }, requestRender() {}
   };
@@ -240,7 +271,7 @@ test("map reports ready before a pending terrain request completes", () => {
     let viewer, cameraMoving, pendingTrackPayload, sceneState, cursorPoint, followVehicle;
     const compareCursorPoints = [], text = {};
     let terrainRetry; function setTerrainStatus() {} async function loadTerrain() {}
-    function setNotice() {} function refreshGateLegend() {} function handleMessage() {}
+    function setNotice() {} function refreshGateLegend() {} function handleMessage() {} function levelFollowHorizon() {}
     function handleSceneClick() {} function setCursor() {} function setCursors() {} function updateTracks() {}
     function startFollowPan() {} function moveFollowPan() {} function endFollowPan() {}
     ${source.slice(start, end)}

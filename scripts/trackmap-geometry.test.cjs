@@ -86,7 +86,7 @@ function sceneHarness() {
     let cursorPoint, compareCursorPoints = [];
     const trackRenderKeys = new Map(), maxGroundChunkPoints = 512;
     const groundTrackLiftMeters = 0, recordedTrackLiftMeters = 10;
-    const text = { waiting: '', missing: () => '' };
+    const text = { waiting: 'waiting', missing: count => count + ' missing' };
     const items = new Map();
     let adds = 0, removes = 0, renders = 0;
     const viewer = {
@@ -113,7 +113,8 @@ function sceneHarness() {
       Color: { BLACK: 'black', fromCssColorString: s => s },
       PolylineOutlineMaterialProperty: class { constructor(o) { Object.assign(this, o); } }
     };
-    function setNotice() {}
+    let noticeText, noticeAtEdge;
+    function setNotice(message, edge) { noticeText = message; noticeAtEdge = edge; }
     function fit() {}
     function setCursor() {}
     function setCursors() {}
@@ -155,6 +156,27 @@ test('mode switches replace ground chunks and clear obsolete entities', () => {
   assert.equal(run("items.get('gate-1').polyline.clampToGround.getValue()"), true);
   run('sceneState.tracks = []; gateState = []; updateTracks()');
   assert.equal(run('items.size'), 0);
+});
+
+test('live append updates only the tail chunk and leaves ground gates in place', () => {
+  const run = sceneHarness();
+  run(`const pts = Array.from({length: 1100}, (_, i) => [i / 10000, 0, 0, i]);
+    sceneState.tracks = [{id: 0, points: pts, isLive: true, hasAltitude: false}];
+    gateState = [{id: 1, lon0: .05, lat0: -.001, lon1: .05, lat1: .001}];
+    updateTracks();
+    const first = items.get('track-0-0').polyline.positions;
+    const tail = items.get('track-0-2').polyline.positions;
+    const gate = items.get('gate-1').polyline.positions;
+    pts.push([.11, 0, 0, 1100]); updateTracks(1100);`);
+  assert.equal(run("items.get('track-0-0').polyline.positions === first"), true);
+  assert.equal(run("items.get('track-0-2').polyline.positions === tail"), false);
+  assert.equal(run("items.get('gate-1').polyline.positions === gate"), true);
+  assert.equal(run("noticeText"), "");
+  run("sceneState.altitudeMode = 'recorded'; updateTracks()");
+  assert.equal(run("noticeText"), "1 missing");
+  assert.equal(run("noticeAtEdge"), true);
+  run("sceneState.tracks[0].hasAltitude = true; updateTracks()");
+  assert.equal(run("noticeText"), "");
 });
 
 test('Ground slope follows rendered terrain and tilted bottom plane stays on slope', () => {

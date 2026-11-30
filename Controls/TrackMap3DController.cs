@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Diagnostics;
+using System.Windows.Threading;
 using Chassis_Master_Test_Suite.Core;
 using Chassis_Master_Test_Suite.Map;
 using Microsoft.Web.WebView2.Core;
@@ -40,11 +41,24 @@ internal sealed class TrackMap3DController
     private readonly Stopwatch _sendStopwatch = Stopwatch.StartNew();
     private readonly TrackUpdateGate _sceneGate = new();
     private readonly VehicleHeadingResolver _headingResolver = new();
+    private LiveTrackGeometry? _liveGeometry;
+    private readonly DispatcherTimer _livePoseTimer;
+    private VehicleSample? _lastLiveSample;
+    private double? _liveHeading;
+    private long _livePoseId, _awaitingPose;
+    private bool SingleLiveTrack => _tracks.Count == 1 && _tracks[0].IsLive && _tracks[0].IsVisible;
+    public Func<VehicleSample?>? ReadLiveSample { get; init; }
     private MapTileSource _mapSource = MapTileSources.Resolve(MapTileSources.DefaultId, null);
 
     public TrackMap3DController(WebView2CompositionControl webView)
     {
         _webView = webView;
+        _livePoseTimer = new DispatcherTimer(DispatcherPriority.Render, webView.Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(16)
+        };
+        _livePoseTimer.Tick += (_, _) => SendLatestLivePose();
+        webView.IsVisibleChanged += (_, _) => UpdateLiveTimer();
     }
 
     public event Action<string>? StatusChanged;
@@ -78,6 +92,7 @@ internal sealed class TrackMap3DController
                 _webView.CoreWebView2.ProcessFailed += (_, e) =>
                 {
                     _pageReady = false;
+                    UpdateLiveTimer();
                     _pageLoad?.TrySetException(new InvalidOperationException($"3D renderer stopped ({e.ProcessFailedKind})."));
                     StatusChanged?.Invoke($"3D renderer stopped ({e.ProcessFailedKind}). Switch to 2D and try again.");
                 };
@@ -114,6 +129,7 @@ internal sealed class TrackMap3DController
             && (track.IsVisible != _tracks[index].IsVisible || track.SourceIndex != _tracks[index].SourceIndex)).Any())
             _sceneGate.Reset();
         _tracks = tracks;
+        UpdateLiveTimer();
         if (!_active)
             return;
 
@@ -124,16 +140,17 @@ internal sealed class TrackMap3DController
             track.Samples.Count, track.Name, track.ColorHex, track.IsLive)).ToArray();
         // Endpoint references distinguish a rolling full buffer from unchanged
         // data even when Count remains constant. Snapshot containers are ignored.
-        if (!_sceneGate.TryAccept(stamps, _sendStopwatch.ElapsedMilliseconds))
+        if (!_sceneGate.TryAccept(stamps, _sendStopwatch.ElapsedMilliseconds, SingleLiveTrack ? 200 : 1000))
             return;
 
         RebuildSampleLocations();
-        SendScene();
+        SendScene(allowAppend: true);
     }
 
     public void SetActive(bool active)
     {
         _active = active;
+        UpdateLiveTimer();
         if (active)
         {
             _sceneGate.Reset();
@@ -153,6 +170,8 @@ internal sealed class TrackMap3DController
         _tracks = Array.Empty<TrackMapPanel.TrackLayer>();
         _sentSceneTracks = Array.Empty<TrackMapPanel.TrackLayer>();
         _sceneRevision++;
+        _liveGeometry = null;
+        UpdateLiveTimer();
         _sampleLocations.Clear();
         _cursor = null;
         _compareCursors = Array.Empty<TrackMapPanel.CompareCursor>();
@@ -163,6 +182,7 @@ internal sealed class TrackMap3DController
 
     public void SetCursor(VehicleSample? sample, bool animateMap = false, VehicleSample? nextSample = null, double fraction = 0)
     {
+        _lastLiveSample = null;
         _cursor = sample;
         _compareCursors = Array.Empty<TrackMapPanel.CompareCursor>();
         if (!_pageReady || !_active)
@@ -181,8 +201,51 @@ internal sealed class TrackMap3DController
 
     public void FinishCursorAnimation() => Post(new { type = "finishCursor" });
 
+    private void UpdateLiveTimer()
+    {
+        bool enabled = _active && _pageReady && _webView.IsVisible && SingleLiveTrack;
+        if (_livePoseTimer.IsEnabled == enabled) return;
+        _livePoseTimer.IsEnabled = enabled;
+        _awaitingPose = 0;
+        _lastLiveSample = null;
+        _liveHeading = null;
+    }
+
+    private void SendLatestLivePose()
+    {
+        if (_awaitingPose != 0 || _cursor is not null || _compareCursors.Count != 0) return;
+        var sample = ReadLiveSample?.Invoke();
+        if (sample is null || ReferenceEquals(sample, _lastLiveSample)) return;
+        object? point = null;
+        if (TrackProjection.IsValidGps(sample))
+        {
+            double heading = VehicleHeadingResolver.ResolveLive(sample, _lastLiveSample, _liveHeading);
+            if (_lastLiveSample is { } last && last.Longitude == sample.Longitude && last.Latitude == sample.Latitude
+                && last.Altitude.Equals(sample.Altitude) && heading == _liveHeading)
+            {
+                _lastLiveSample = sample;
+                return;
+            }
+            _liveHeading = heading;
+            // The latest fix may be newer than the slow polyline snapshot. It already
+            // belongs to the single live source and never needs a history lookup.
+            point = new { trackId = 0, live = true,
+                longitude = sample.Longitude, latitude = sample.Latitude,
+                altitude = double.IsFinite(sample.Altitude) ? sample.Altitude : 0, heading = _liveHeading };
+        }
+        else if (_lastLiveSample is not null && !TrackProjection.IsValidGps(_lastLiveSample))
+        {
+            _lastLiveSample = sample;
+            return;
+        }
+        _lastLiveSample = sample;
+        _awaitingPose = ++_livePoseId;
+        Post(new { type = "liveCursor", id = _awaitingPose, payload = point });
+    }
+
     public void SetCompareCursors(IReadOnlyList<TrackMapPanel.CompareCursor> cursors)
     {
+        _lastLiveSample = null;
         _compareCursors = cursors ?? Array.Empty<TrackMapPanel.CompareCursor>();
         _cursor = null;
         if (!_pageReady || !_active)
@@ -282,6 +345,7 @@ internal sealed class TrackMap3DController
             {
                 case "ready":
                     _pageReady = true;
+                    UpdateLiveTimer();
                     _pageLoad?.TrySetResult();
                     SetFollowVehicle(_followVehicle);
                     SetChaseVehicle(_chaseVehicle);
@@ -301,6 +365,16 @@ internal sealed class TrackMap3DController
                             SetCursor(_cursor);
                     }
                     Ready?.Invoke();
+                    break;
+                case "liveCursorDrawn":
+                    if (root.TryGetProperty("id", out var poseId) && poseId.TryGetInt64(out var id) && id == _awaitingPose)
+                    {
+                        _awaitingPose = 0;
+                        if (_livePoseTimer.IsEnabled) SendLatestLivePose();
+                    }
+                    break;
+                case "resyncTracks":
+                    if (_active) SendScene();
                     break;
                 case "status":
                     if (root.TryGetProperty("message", out var message))
@@ -346,16 +420,41 @@ internal sealed class TrackMap3DController
         }
     }
 
-    private void SendScene()
+    private void SendScene(bool allowAppend = false)
     {
         if (!_pageReady)
             return;
 
+        var previous = _sentSceneTracks;
         _sentSceneTracks = _tracks.ToArray();
-        var revision = ++_sceneRevision;
-        var payload = _sentSceneTracks
-            .Select((track, index) => BuildTrack(track, index))
-            .ToArray();
+        long baseRevision = _sceneRevision++;
+        TrackDto[] payload;
+        if (SingleLiveTrack)
+        {
+            var layer = _tracks[0];
+            if (_liveGeometry is null || previous.Count != 1 || !previous[0].IsLive
+                || !Equals(layer.Identity, previous[0].Identity) || layer.SourceIndex != previous[0].SourceIndex
+                || layer.Name != previous[0].Name || layer.ColorHex != previous[0].ColorHex)
+            {
+                _liveGeometry = new LiveTrackGeometry(MaxPointsPerTrack);
+                _liveHeading = null;
+                _lastLiveSample = null;
+            }
+            int keep = _liveGeometry.Update(layer.Samples);
+            if (allowAppend && keep > 0)
+            {
+                Post(new { type = "trackAppend", baseRevision, sceneRevision = _sceneRevision,
+                    keep, points = _liveGeometry.PointsFrom(keep) });
+                return;
+            }
+            payload = [new TrackDto(0, layer.Name, layer.ColorHex, _liveGeometry.HasAltitude,
+                _liveGeometry.PointsFrom(0), IsLive: true)];
+        }
+        else
+        {
+            _liveGeometry = null;
+            payload = _sentSceneTracks.Select((track, index) => BuildTrack(track, index)).ToArray();
+        }
 
         Post(new
         {
@@ -364,7 +463,7 @@ internal sealed class TrackMap3DController
             {
                 tracks = payload,
                 selectedTrackId = SelectedTrackId,
-                sceneRevision = revision,
+                sceneRevision = _sceneRevision,
                 altitudeMode = _altitudeMode
             }
         });
@@ -548,7 +647,8 @@ internal sealed class TrackMap3DController
         bool HasAltitude,
         List<double[]> Points,
         double Baseline = 0.0,
-        bool IsVisible = true);
+        bool IsVisible = true,
+        bool IsLive = false);
 
     public sealed record GateDto(
         string Id,

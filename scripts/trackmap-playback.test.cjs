@@ -23,6 +23,7 @@ function harness() {
     viewer.camera.moveRight=amount=>viewer.camera.position.x+=amount;
     viewer.camera.moveUp=amount=>viewer.camera.position.z+=amount;
     let cursorPoint, cursorEntity, cursorSolid, cursorOutline, renderedCursorPose, cursorAnimation, compareCursorPoints=[], followVehicle=false, followCameraActive=false, followCameraInputs, followPanStart, followPanLast, followPanDragged=false, chaseVehicle=false, chasePose;
+    let previousOrbitAxis;
     const compareCursorEntities=new Map();
     const sceneState={altitudeMode:'recorded',tracks:[{id:0,hasAltitude:true,
       points:Array.from({length:20000},(_,i)=>[i/100000,0,100+i/1000,i])}]};
@@ -37,7 +38,7 @@ function harness() {
       ColorGeometryInstanceAttribute:{fromColor:c=>c},
       PerInstanceColorAppearance:class{constructor(o){Object.assign(this,o)}},Color:{GOLD:color,BLACK:color,TRANSPARENT:{alpha:0}},HeightReference:{NONE:0,RELATIVE_TO_GROUND:1},Matrix4:{IDENTITY:{},fromTranslationQuaternionRotationScale:(position,orientation)=>({position,orientation})},
       Quaternion:class{static slerp(a,b,t){return {t}}},
-      Cartesian3:class{constructor(x,y,z){Object.assign(this,{x,y,z})} static clone(p,result){return Object.assign(result||{},p)} static cross(a,b,r){return Object.assign(r,{x:1,y:0,z:0})} static dot(a,b){return a.x*b.x+a.y*b.y+a.z*b.z} static distance(a,b){return Math.abs(a.longitude-b.longitude)*111320}
+      Cartesian3:class{constructor(x,y,z){Object.assign(this,{x,y,z})} static UNIT_Z={x:0,y:0,z:1}; static clone(p,result){return Object.assign(result||{},p)} static cross(a,b,r){return Object.assign(r,{x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x})} static dot(a,b){return a.x*b.x+a.y*b.y+a.z*b.z} static distance(a,b){return Math.abs(a.longitude-b.longitude)*111320}
         static lerp(a,b,t){return {longitude:a.longitude+(b.longitude-a.longitude)*t,latitude:a.latitude+(b.latitude-a.latitude)*t,height:a.height+(b.height-a.height)*t}}
         static fromDegrees(longitude,latitude,height){return {longitude,latitude,height}}},
       Cartographic:{fromDegrees:(longitude,latitude)=>({longitude,latitude})},Math:{toRadians:x=>x*Math.PI/180},
@@ -45,7 +46,7 @@ function harness() {
       Transforms:{headingPitchRollQuaternion:()=>({}),eastNorthUpToFixedFrame:position=>({position})}};
     ${['isGroundMode','trackUsesGroundHeights','displayHeight','trackDisplayHeightNear','cursorTrack',
       'cursorPitch','cursorPosition','cursorOrientation','applyCursorBox','clearCompareCursorEntities',
-      'absoluteCursorPosition','createVehiclePrimitive','clearVehicleCursor','applyVehiclePose','advanceCursorAnimation','setCursor','setCursors','releaseFollowCamera','configureFollowInputs','startFollowPan','moveFollowPan','endFollowPan','updateFollowCamera','setFollowVehicle','releaseChaseCamera','updateChaseCamera','setChaseVehicle'].map(extract).join('\n')}
+      'absoluteCursorPosition','createVehiclePrimitive','clearVehicleCursor','applyVehiclePose','advanceCursorAnimation','setCursor','setCursors','releaseFollowCamera','configureFollowInputs','startFollowPan','moveFollowPan','endFollowPan','updateFollowCamera','levelFollowHorizon','setFollowVehicle','releaseChaseCamera','updateChaseCamera','setChaseVehicle'].map(extract).join('\n')}
     function point(i,heading=90){return {trackId:0,sampleIndex:i,longitude:i/100000,latitude:0,altitude:100,heading};}
   `, context);
   return code => vm.runInContext(code, context);
@@ -79,6 +80,20 @@ test('indexed heights remain bounded at ends and on backwards seeks', () => {
     assert.ok(run(`cursorTrack(point(${i}),sceneState.tracks[0]).points.length`)<=5);
     assert.ok(Math.abs(run(`cursorPosition(point(${i})).height`)-(110+i/1000+.75))<.001);
   }
+});
+test('Follow levels a banked view during a stop and releases its orbit constraint', () => {
+  const run = harness();
+  run(`const cam = viewer.camera; cam.constrainedAxis = 'previous'; setCursor(point(2));
+       cam.direction = {x:0,y:.8,z:-.6}; cam.right = {x:.8,y:.36,z:.48};
+       setFollowVehicle(true)`);
+  assert.equal(run('cam.constrainedAxis === Cesium.Cartesian3.UNIT_Z'), true);
+  assert.equal(run('cam.right.z'), 0);
+  run('cam.right.z = .4; levelFollowHorizon()');
+  assert.equal(run('cam.right.z'), 0);
+  assert.equal(run('cam.up.z'), .8);
+  assert.equal(run('cam.direction.z'), -.6);
+  run('cam.direction = {x:0,y:0,z:-1}; levelFollowHorizon(); setFollowVehicle(false)');
+  assert.equal(run('cam.constrainedAxis'), 'previous');
 });
 test('chase follows absolute seek pose, wraps heading, tracks ground and releases controls', () => {
   const run=harness();
