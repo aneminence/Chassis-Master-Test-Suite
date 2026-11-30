@@ -541,6 +541,18 @@ public partial class TestResultsPanel : UserControl
         AppendLiveRuns(newcomers, definition);
     }
 
+    public void StartNewLiveSegment()
+    {
+        ClearResults(resetLiveWatch: false);
+        // Include runs completed before the first UI poll of the new segment.
+        _liveCutoffInitialized = true;
+        _liveCutoffEndMs = long.MinValue;
+        _lastPolledSampleTs = long.MinValue;
+        _lastLivePollUtc = DateTime.MinValue;
+        StatusText.Text = Loc.T("Results.ResetDone");
+        StatusText.Foreground = ThemeBrushes.TextSecondary();
+    }
+
     private void ResetResultsButton_Click(object sender, RoutedEventArgs e)
     {
         ClearResults(resetLiveWatch: true);

@@ -57,6 +57,7 @@
     <Compile Include="..\Analysis\TestRunResult.cs" Link="Linked\Analysis\TestRunResult.cs" />
     <Compile Include="..\Analysis\SpeedToSpeedEngine.cs" Link="Linked\Analysis\SpeedToSpeedEngine.cs" />
     <Compile Include="..\Session\SessionMetadata.cs" Link="Linked\Session\SessionMetadata.cs" />
+    <Compile Include="..\Session\OnlineCapture.cs" Link="Linked\Session\OnlineCapture.cs" />
     <Compile Include="..\Session\OfflineFileSet.cs" Link="Linked\Session\OfflineFileSet.cs" />
     <Compile Include="..\Session\ActiveSampleHistory.cs" Link="Linked\Session\ActiveSampleHistory.cs" />
     <Compile Include="..\Session\RecordingSession.cs" Link="Linked\Session\RecordingSession.cs" />

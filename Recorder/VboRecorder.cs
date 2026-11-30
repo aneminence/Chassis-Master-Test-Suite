@@ -106,15 +106,21 @@ public sealed class VboRecorder : IDisposable, IAsyncDisposable
     private long _firstTimestampMilliseconds;
 
     private readonly SessionMetadata _session;
+    private readonly string[] _extraColumns;
+    internal const string CaptureOriginPrefix = "CMTS capture UTC: ";
+    private readonly DateTimeOffset? _captureOrigin;
 
     public VboRecorder(string filePath, SessionMetadata? session = null)
         : this(filePath, session, reservedStream: null) { }
 
     // RecordingSession reserves a unique name with FileMode.CreateNew. Keep
     // that handle open so another process cannot claim it before we write.
-    internal VboRecorder(string filePath, SessionMetadata? session, Stream? reservedStream)
+    internal VboRecorder(string filePath, SessionMetadata? session, Stream? reservedStream,
+        string[]? extraColumns = null, DateTimeOffset? captureOrigin = null)
     {
         FilePath = filePath;
+        _extraColumns = extraColumns ?? Array.Empty<string>();
+        _captureOrigin = captureOrigin;
         _session = session ?? SessionMetadata.Current.Clone();
 
         var directory = Path.GetDirectoryName(filePath);
@@ -162,6 +168,31 @@ public sealed class VboRecorder : IDisposable, IAsyncDisposable
     /// </summary>
     public string FilePath { get; }
 
+    /// <summary>Save every row of a completed online segment before replacing the destination.</summary>
+    public static async Task SaveCaptureAsync(string path, OfflineFileEntry capture)
+    {
+        var metadata = capture.CaptureMetadata ?? throw new InvalidOperationException("Capture already saved.");
+        var columns = capture.ColumnNames.Except(ColumnNames, StringComparer.OrdinalIgnoreCase).ToArray();
+        var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!,
+            $".cmts-{Guid.NewGuid():N}.tmp");
+        var created = DateTimeOffset.FromUnixTimeMilliseconds(capture.Samples[0].Timestamp);
+        using var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            await using (var recorder = new VboRecorder(temporary, metadata, stream, columns, created))
+            {
+                foreach (var sample in capture.Samples)
+                    await recorder._channel.Writer.WriteAsync(sample).ConfigureAwait(false);
+            }
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            stream.Dispose();
+            File.Delete(temporary);
+        }
+    }
+
     /// <summary>
     /// 已经写入磁盘的数据行数。
     /// </summary>
@@ -191,9 +222,10 @@ public sealed class VboRecorder : IDisposable, IAsyncDisposable
     /// </summary>
     private void WriteFileHeader()
     {
+        var createdLocal = _captureOrigin?.LocalDateTime ?? DateTime.Now;
         // 段 0：标题行
         _writer.WriteLine(
-            $"File created on {DateTime.Now:dd/MM/yyyy} @ {DateTime.Now:HH:mm}");
+            $"File created on {createdLocal:dd/MM/yyyy} @ {createdLocal:HH:mm}");
         _writer.WriteLine();
 
         // 段 1：[header] 通道全名
@@ -213,6 +245,8 @@ public sealed class VboRecorder : IDisposable, IAsyncDisposable
         _writer.WriteLine("longitude");
         _writer.WriteLine("height");
         _writer.WriteLine("Z accel g");
+        foreach (var column in _extraColumns)
+            _writer.WriteLine(Uri.EscapeDataString(column));
         _writer.WriteLine();
 
         // 段 2：[channel units] 单位，与列一一对应
@@ -228,13 +262,19 @@ public sealed class VboRecorder : IDisposable, IAsyncDisposable
         _writer.WriteLine("arcmin");
         _writer.WriteLine("m");
         _writer.WriteLine("g");
+        foreach (var column in _extraColumns)
+            _writer.WriteLine(column.Equals("X_Accel", StringComparison.OrdinalIgnoreCase) ||
+                column.Equals("Y_Accel", StringComparison.OrdinalIgnoreCase) ? "g" : "-");
         _writer.WriteLine();
 
         // 段 3：[comments] 设备与软件信息
         _writer.WriteLine("[comments]");
         _writer.WriteLine("Chassis Master Test Suite");
+        if (_captureOrigin is { } origin)
+            _writer.WriteLine(CaptureOriginPrefix + origin.ToString("O", CultureInfo.InvariantCulture));
         _writer.WriteLine($"Export time : {DateTime.Now:dd/MM/yyyy HH:mm:ss}");
-        _writer.WriteLine("Channel set : 11 (2 time + 9 data)");
+        _writer.WriteLine(_extraColumns.Length == 0 ? "Channel set : 11 (2 time + 9 data)"
+            : $"Channel set : {ColumnNames.Length + _extraColumns.Length}");
         _writer.WriteLine("Lat/Long unit : arc minutes (decimal degrees = value / 60)");
         _writer.WriteLine();
 
@@ -254,7 +294,7 @@ _writer.WriteLine();
         //
         // 结尾留一个空格，与原厂文件一致。
         _writer.WriteLine("[column names]");
-        _writer.WriteLine(string.Join(" ", ColumnNames) + " ");
+        _writer.WriteLine(string.Join(" ", ColumnNames.Concat(_extraColumns.Select(Uri.EscapeDataString))) + " ");
         _writer.WriteLine();
 
         // 段 6：[data] 数据起始标记
@@ -376,6 +416,19 @@ _writer.WriteLine();
                 "F6",
                 CultureInfo.InvariantCulture));
 
+        if (_extraColumns.Length > 0)
+        {
+            var row = new StringBuilder(line);
+            foreach (var column in _extraColumns)
+            {
+                var value = sample.Channels.TryGetValue(column, out var v) ? v : double.NaN;
+                if (column.Equals("X_Accel", StringComparison.OrdinalIgnoreCase) ||
+                    column.Equals("Y_Accel", StringComparison.OrdinalIgnoreCase))
+                    value /= StandardGravity;
+                row.Append(' ').Append(value.ToString("R", CultureInfo.InvariantCulture));
+            }
+            line = row.ToString();
+        }
         _writer.WriteLine(line);
 
         Interlocked.Increment(ref _rowCount);
