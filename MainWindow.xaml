@@ -680,15 +680,20 @@
                                   SelectionChanged="AxisSelector_SelectionChanged"
                                   Margin="0,0,16,0"/>
 
-                        <!-- X Auto Scale -->
-                        <CheckBox x:Name="XAxisAutoScaleCheckBox"
-                                  Content="X Auto Scale"
-                                  Style="{StaticResource DarkCheckBoxStyle}"
-                                  IsChecked="True"
-                                  VerticalAlignment="Center"
-                                  Margin="0,0,16,0"
-                                  Checked="XAxisAutoScaleCheckBox_Changed"
-                                  Unchecked="XAxisAutoScaleCheckBox_Changed"/>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                            <CheckBox x:Name="XAxisAutoScaleCheckBox"
+                                      Content="X Auto Scale"
+                                      Style="{StaticResource DarkCheckBoxStyle}"
+                                      IsChecked="True"
+                                      Checked="CurveXMode_Changed"
+                                      Unchecked="CurveXMode_Changed"/>
+                            <CheckBox x:Name="FollowMinuteCheckBox"
+                                      Content="Follow last 1 min"
+                                      Margin="0,2,0,0"
+                                      Style="{StaticResource DarkCheckBoxStyle}"
+                                      Checked="CurveXMode_Changed"
+                                      Unchecked="CurveXMode_Changed"/>
+                        </StackPanel>
 
                         <!-- Left actions: Reset View → Mark Region → Add Gate -->
                         <Button x:Name="ResetViewButton"

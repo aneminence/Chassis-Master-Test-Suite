@@ -2090,6 +2090,8 @@ public partial class MainWindow : Window
             XAxisLabelText.Text = Loc.T("Curves.XAxis");
         if (XAxisAutoScaleCheckBox is not null)
             XAxisAutoScaleCheckBox.Content = Loc.T("Curves.XAutoScale");
+        if (FollowMinuteCheckBox is not null)
+            FollowMinuteCheckBox.Content = Loc.T("Curves.FollowMinute");
         if (AddGateAtCursorButton is not null)
         {
             AddGateAtCursorButton.Content = Loc.T("Curves.AddGate");
@@ -2626,16 +2628,36 @@ public partial class MainWindow : Window
     }
 
 
-    private void XAxisAutoScaleCheckBox_Changed(
+    private bool CanFollowLastMinute =>
+        !_isOfflineMode && !_historyOfflineMode && !IsCompareModeActive &&
+        (XAxisSelector.SelectedValue is null || Equals(XAxisSelector.SelectedValue, ChannelIds.AxisTime));
+
+    private void UpdateFollowMinuteAvailability()
+    {
+        FollowMinuteCheckBox.IsEnabled = CanFollowLastMinute;
+        if (!FollowMinuteCheckBox.IsEnabled && FollowMinuteCheckBox.IsChecked == true)
+            XAxisAutoScaleCheckBox.IsChecked = true;
+    }
+
+    private void CurveXMode_Changed(
         object sender,
         RoutedEventArgs e)
     {
         if (!IsInitialized || _suppressAutoScaleCheckboxRefresh)
             return;
 
-        // 手动取消 Auto X：立刻锁定当前范围
-        if (XAxisAutoScaleCheckBox.IsChecked != true)
+        if (sender is CheckBox { IsChecked: true } selected)
+        {
+            var other = selected == FollowMinuteCheckBox ? XAxisAutoScaleCheckBox : FollowMinuteCheckBox;
+            _suppressAutoScaleCheckboxRefresh = true;
+            try { other.IsChecked = false; }
+            finally { _suppressAutoScaleCheckboxRefresh = false; }
+        }
+        else
+        {
+            // Leaving either automatic mode freezes the currently displayed window.
             CaptureLockedLimitsFromPlots();
+        }
 
         RefreshAllPlots(force: true);
         ScheduleSessionMemorySave();
@@ -3625,6 +3647,7 @@ public partial class MainWindow : Window
 
         try
         {
+            UpdateFollowMinuteAvailability();
             // One stable active list for all plots and map/cursor synchronization.
             var history = GetHistorySnapshot();
 
@@ -3767,18 +3790,31 @@ public partial class MainWindow : Window
                 : ChannelIds.AxisTime;
 
 
-        var selectedChannels =
-            plot.Channels.ToList();
+        var scottPlot = plot.WpfPlot.Plot;
+        var limits = plot.LockedLimits ?? scottPlot.Axes.GetLimits();
+        var follow = FollowMinuteCheckBox.IsChecked == true && CanFollowLastMinute && history.Count > 0;
+        if (follow)
+        {
+            var right = GetAxisValue(history[^1], ChannelIds.AxisTime);
+            limits = new ScottPlot.AxisLimits(right - TimeSpan.FromMinutes(1).TotalDays, right,
+                limits.Bottom, limits.Top);
+        }
 
+        RebuildCurve(plot, history, selectedXSignal, limits);
+        // Empty plots and the first sample can return before the normal axis setup.
+        if (follow && plot.LastXs is null)
+        {
+            ApplyDateTimeAxisIfNeeded(plot, selectedXSignal);
+            scottPlot.Axes.SetLimitsX(limits.Left, limits.Right);
+        }
+        plot.WpfPlot.Refresh();
+    }
 
-        var scottPlot =
-            plot.WpfPlot.Plot;
-
-
-        // 记住用户拖动/缩放后的轴范围（非 Auto 时）。
-        // 优先用 LockedLimits：避免上一帧 DateTimeTicksBottom 把 GetLimits 冲成数据范围。
-        var previousLimits =
-            plot.LockedLimits ?? scottPlot.Axes.GetLimits();
+    private void RebuildCurve(PlotDefinition plot, IReadOnlyList<VehicleSample> history,
+        string selectedXSignal, ScottPlot.AxisLimits previousLimits)
+    {
+        var scottPlot = plot.WpfPlot!.Plot;
+        var selectedChannels = plot.Channels.ToList();
 
 
         scottPlot.Clear();
@@ -3798,7 +3834,6 @@ public partial class MainWindow : Window
             scottPlot.XLabel(GetAxisLabel(selectedXSignal));
             ApplyDateTimeAxisIfNeeded(plot, selectedXSignal);
             RefreshPlotTitle(plot);
-            plot.WpfPlot.Refresh();
             return;
         }
 
@@ -3812,7 +3847,6 @@ public partial class MainWindow : Window
         if (IsCompareModeActive)
         {
             DrawCompareOverlay(plot, scottPlot, selectedChannels, previousLimits);
-            plot.WpfPlot.Refresh();
             return;
         }
 
@@ -3839,7 +3873,6 @@ public partial class MainWindow : Window
                 ApplyDarkPlotStyle(plot.WpfPlot);
                 ApplyPlotOverlays(plot);
                 RefreshPlotTitle(plot);
-                plot.WpfPlot.Refresh();
                 return;
             }
         }
@@ -3849,7 +3882,6 @@ public partial class MainWindow : Window
             ApplyDarkPlotStyle(plot.WpfPlot);
             ApplyPlotOverlays(plot);
             RefreshPlotTitle(plot);
-            plot.WpfPlot.Refresh();
             return;
         }
 
@@ -3872,7 +3904,6 @@ public partial class MainWindow : Window
             ApplyDarkPlotStyle(plot.WpfPlot);
             ApplyDateTimeAxisIfNeeded(plot, selectedXSignal);
             ApplyPlotOverlays(plot);
-            plot.WpfPlot.Refresh();
             return;
         }
 
@@ -3920,7 +3951,6 @@ public partial class MainWindow : Window
             ApplyDarkPlotStyle(plot.WpfPlot);
             ApplyPlotOverlays(plot);
             RefreshPlotTitle(plot);
-            plot.WpfPlot.Refresh();
             return;
         }
 
@@ -4035,7 +4065,6 @@ public partial class MainWindow : Window
                 var limitXs = double.IsFinite(minX) && double.IsFinite(maxX) ? new[] { minX, maxX } : xs;
                 ApplyAxisLimitsAfterRebuild(plot, scottPlot, limitXs, minY, maxY, previousLimits);
                 ApplyPlotOverlays(plot);
-                plot.WpfPlot.Refresh();
                 return;
             }
             else
@@ -4139,9 +4168,6 @@ public partial class MainWindow : Window
             previousLimits);
 
         ApplyPlotOverlays(plot);
-
-
-        plot.WpfPlot.Refresh();
     }
 
 
@@ -4727,6 +4753,7 @@ public partial class MainWindow : Window
         _suppressAutoScaleCheckboxRefresh = true;
         try
         {
+            FollowMinuteCheckBox.IsChecked = false;
             if (XAxisAutoScaleCheckBox.IsChecked == true)
                 XAxisAutoScaleCheckBox.IsChecked = false;
 
@@ -5550,9 +5577,11 @@ public partial class MainWindow : Window
 
     private void RefreshAllPlotsForCompareMode()
     {
+        UpdateFollowMinuteAvailability();
         _forcePlotRebuild = true;
+        var history = GetHistorySnapshot();
         foreach (var plot in _plots)
-            RefreshPlot(plot, GetHistorySnapshot());
+            RefreshPlot(plot, history);
     }
 
     private bool IsCompareModeActive => _compareRuns.Count >= 2;
@@ -6516,7 +6545,6 @@ public partial class MainWindow : Window
             ApplyDarkPlotStyle(plot.WpfPlot);
             ApplyDateTimeAxisIfNeeded(plot, selectedXSignal);
             ApplyPlotOverlays(plot);
-            plot.WpfPlot.Refresh();
             return;
         }
 
@@ -6626,7 +6654,6 @@ public partial class MainWindow : Window
             : plot.LastXs ?? Array.Empty<double>();
         ApplyAxisLimitsAfterRebuild(plot, scottPlot, limitXs, minY, maxY, previousLimits);
         ApplyPlotOverlays(plot);
-        plot.WpfPlot.Refresh();
     }
 
     private IReadOnlyList<SampleSource> GetTestSampleSources()
@@ -9049,6 +9076,7 @@ public partial class MainWindow : Window
         {
             XAxisChannelId = XAxisSelector.SelectedValue as string,
             XAutoScale = XAxisAutoScaleCheckBox.IsChecked == true,
+            FollowLastMinute = FollowMinuteCheckBox.IsChecked == true,
             SinglePlotFillsViewport = _singlePlotFillsViewport && _plots.Count <= 1
         };
 
@@ -9129,7 +9157,9 @@ public partial class MainWindow : Window
             catch { /* channel may not exist yet */ }
         }
 
-        XAxisAutoScaleCheckBox.IsChecked = curves.XAutoScale;
+        FollowMinuteCheckBox.IsChecked = curves.FollowLastMinute && CanFollowLastMinute;
+        XAxisAutoScaleCheckBox.IsChecked = FollowMinuteCheckBox.IsChecked != true &&
+            (curves.XAutoScale || curves.FollowLastMinute);
 
         RefreshPlotContainer();
         RefreshAllPlots(force: true);
