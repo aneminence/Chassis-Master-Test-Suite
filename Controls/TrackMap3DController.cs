@@ -216,7 +216,9 @@ internal sealed class TrackMap3DController
 
     public void SetGates(IReadOnlyList<GateDto> gates)
     {
-        _gates = gates ?? Array.Empty<GateDto>();
+        gates ??= Array.Empty<GateDto>();
+        if (_gates.SequenceEqual(gates)) return;
+        _gates = gates;
         if (_active)
             SendGates();
     }

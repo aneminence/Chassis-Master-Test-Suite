@@ -42,7 +42,13 @@ public partial class TestResultsPanel : UserControl
 
     private readonly HashSet<string> _seenLiveRunKeys = new(StringComparer.Ordinal);
     private long _liveCutoffEndMs;
-    private long _lastPolledSampleTs;
+    private readonly Dictionary<string, LiveRunScan> _liveScans = new();
+    private static readonly System.Text.Json.JsonSerializerOptions _conditionJsonOptions = new()
+    {
+        NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals
+    };
+    private string? _liveScanConditions;
+    private MathsSampleCache _mathsCache = new(MathsChannelStore.Instance.Definitions);
     private bool _liveCutoffInitialized;
     private DateTime _lastLivePollUtc;
 
@@ -110,6 +116,8 @@ public partial class TestResultsPanel : UserControl
         RefreshPassRowChannelOptions();
         MathsChannelStore.Instance.Changed += (_, _) =>
         {
+            _mathsCache = new(MathsChannelStore.Instance.Definitions);
+            _liveScans.Clear();
             void Refresh()
             {
                 PopulateChannelCombo();
@@ -138,6 +146,7 @@ public partial class TestResultsPanel : UserControl
         };
         GateStore.Instance.Changed += (_, _) =>
         {
+            _liveScans.Clear();
             UpdateGateStatusHint();
             RefreshAnalysisGateCombos();
             RefreshLapGateChoices();
@@ -512,14 +521,9 @@ public partial class TestResultsPanel : UserControl
         if (!_liveCutoffInitialized)
         {
             _liveCutoffEndMs = latestTs;
-            _lastPolledSampleTs = latestTs;
             _liveCutoffInitialized = true;
             return;
         }
-
-        if (latestTs <= _lastPolledSampleTs)
-            return;
-        _lastPolledSampleTs = latestTs;
 
         if (_lastDefinition is not null
             && _rows.Count > 0
@@ -528,7 +532,18 @@ public partial class TestResultsPanel : UserControl
             return;
         }
 
-        if (!TryComputeRuns(definition, sources, out var annotated, out _, out _, out _, out _))
+        var conditions = System.Text.Json.JsonSerializer.Serialize(new {
+            definition,
+            pass = definition.Type == TestType.Gate ? BuildPassConditions() : null,
+            finish = definition.Type == TestType.LapTime ? GetSelectedLapGate()?.Id : null,
+            sectors = definition.Type == TestType.LapTime ? GetSelectedSectorGates().Select(g => g.Id) : null
+        }, _conditionJsonOptions);
+        if (_liveScanConditions != conditions)
+        {
+            _liveScans.Clear();
+            _liveScanConditions = conditions;
+        }
+        if (!TryComputeRuns(definition, sources, out var annotated, out _, out _, out _, out _, incremental: true))
             return;
 
         var newcomers = TestResultsLiveMerge.TakeNewCompletedRuns(
@@ -558,6 +573,7 @@ public partial class TestResultsPanel : UserControl
         _lastAnnotated = Array.Empty<AnnotatedTestRun>();
         _lastDefinition = null;
         _seenLiveRunKeys.Clear();
+        _liveScans.Clear();
 
         if (ExportCsvButton is not null)
             ExportCsvButton.IsEnabled = false;
@@ -571,7 +587,6 @@ public partial class TestResultsPanel : UserControl
         {
             var sources = ResolveSources();
             _liveCutoffEndMs = TestResultsLiveMerge.MaxSampleTimestampMs(sources);
-            _lastPolledSampleTs = _liveCutoffEndMs;
             _liveCutoffInitialized = sources.Count > 0;
         }
     }
@@ -588,7 +603,6 @@ public partial class TestResultsPanel : UserControl
         }
 
         _liveCutoffEndMs = maxEnd;
-        _lastPolledSampleTs = maxEnd;
         _liveCutoffInitialized = true;
     }
 
@@ -692,7 +706,7 @@ public partial class TestResultsPanel : UserControl
         out List<TestRunResult> flat,
         out int scannedFiles,
         out int scannedPoints,
-        out string error)
+        out string error, bool incremental = false)
     {
         annotated = new List<AnnotatedTestRun>();
         flat = new List<TestRunResult>();
@@ -700,6 +714,11 @@ public partial class TestResultsPanel : UserControl
         scannedPoints = 0;
         error = "";
         var globalRun = 1;
+        var passConditions = definition.Type == TestType.Gate ? BuildPassConditions() : null;
+        bool needsMaths = _mathsCache.Defines(ChannelIds.DistanceTraveled)
+            || (definition.Start is not null && _mathsCache.Defines(definition.Start.ChannelId))
+            || (definition.End is not null && _mathsCache.Defines(definition.End.ChannelId))
+            || (passConditions?.Any(c => _mathsCache.Defines(c.ChannelId)) ?? false);
 
         foreach (var source in sources)
         {
@@ -709,6 +728,13 @@ public partial class TestResultsPanel : UserControl
             scannedFiles++;
             scannedPoints += source.Samples.Count;
 
+            var samples = needsMaths ? _mathsCache.View(source.Samples) : source.Samples;
+            var sourceKey = source.Samples[0].VehicleId ?? source.Label;
+            if (!incremental || !_liveScans.TryGetValue(sourceKey, out var scan))
+            {
+                scan = new LiveRunScan();
+                if (incremental) _liveScans[sourceKey] = scan;
+            }
             IReadOnlyList<TestRunResult> raw;
             if (definition.Type == TestType.LapTime)
             {
@@ -730,9 +756,7 @@ public partial class TestResultsPanel : UserControl
                     return false;
                 }
                 raw = LapTimeEngine.Compute(
-                    MathsEnricher.Apply(source.Samples, MathsChannelStore.Instance.Definitions),
-                    lapGate,
-                    sectorGates);
+                    samples, lapGate, sectorGates, scan);
             }
             else if (definition.Type == TestType.Gate)
             {
@@ -744,17 +768,13 @@ public partial class TestResultsPanel : UserControl
                     return false;
                 }
 
-                var passConds = BuildPassConditions();
                 raw = GateRunEngine.Compute(
-                    MathsEnricher.Apply(source.Samples, MathsChannelStore.Instance.Definitions),
-                    startGate,
-                    endGate,
-                    passConds,
-                    id => GateStore.Instance.Find(id));
+                    samples, startGate, endGate, passConditions,
+                    id => GateStore.Instance.Find(id), null, null, scan);
             }
             else
             {
-                raw = SpeedToSpeedEngine.Compute(MathsEnricher.Apply(source.Samples, MathsChannelStore.Instance.Definitions), definition);
+                raw = SpeedToSpeedEngine.Compute(samples, definition, scan);
             }
             foreach (var r in raw)
             {
@@ -784,7 +804,7 @@ public partial class TestResultsPanel : UserControl
                 annotated.Add(new AnnotatedTestRun
                 {
                     Result = tagged,
-                    Samples = source.Samples,
+                    Samples = needsMaths ? samples : _mathsCache.View(samples),
                     SourceLabel = source.Label,
                     // Per-run color = chart HorizontalSpan / TrackMap (not file chip color).
                     ColorHex = RunAnnotationPalette[(tagged.RunNumber - 1) % RunAnnotationPalette.Length],

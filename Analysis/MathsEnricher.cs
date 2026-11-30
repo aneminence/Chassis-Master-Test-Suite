@@ -53,6 +53,8 @@ public static class MathsEnricher
         {
             Timestamp = sample.Timestamp,
             Sequence = sample.Sequence,
+            VehicleId = sample.VehicleId,
+            VehicleLabel = sample.VehicleLabel,
             SpeedKph = sample.SpeedKph,
             LongitudinalAcceleration = sample.LongitudinalAcceleration,
             LateralAcceleration = sample.LateralAcceleration,

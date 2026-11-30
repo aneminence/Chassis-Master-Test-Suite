@@ -46,8 +46,7 @@ public partial class TrackMapPanel : UserControl
     private const double GridTargetPixels = 20.0;
 
     /// <summary>
-    /// 实时刷新限流。MainWindow 的 UI 定时器是 10 Hz，
-    /// 轨迹不需要跟着刷那么快。
+    /// Limit expensive full rebuilds. Live appends can follow each 100 ms UI tick.
     /// </summary>
     private const int MinRefreshIntervalMilliseconds = 250;
 
@@ -74,6 +73,10 @@ public partial class TrackMapPanel : UserControl
     private readonly List<TrackLayer> _tracks = new();
     private int? _selectedTrackSourceIndex;
     private object _liveTrackIdentity = new();
+    private List<double>? _liveXs, _liveYs;
+    private (double South, double North, double West, double East) _liveBounds;
+    private int _liveStride;
+    private readonly Dictionary<(double Latitude, double Longitude), (int Count, int Stride, double DistanceSq, double Altitude)> _gateAltitudes = new();
     /// <summary>所有轨迹样本展平，供点选/悬停；与 _sampleTrackIndex 对齐。</summary>
     private readonly List<VehicleSample> _samples = new();
     private readonly List<int> _sampleTrackIndex = new();
@@ -422,6 +425,14 @@ public partial class TrackMapPanel : UserControl
                 && (track.IsVisible != _tracks[index].IsVisible
                     || track.SourceIndex != _tracks[index].SourceIndex)).Any();
 
+        if (!isBigChange && valid.Count == 1 && TryAppendLiveTrack(valid[0]))
+        {
+            _refreshStopwatch.Restart();
+            _map3D?.SetTracks(valid);
+            if (_is3DMode) PushGatesTo3D();
+            return;
+        }
+
         if (!isBigChange
             && _refreshStopwatch.ElapsedMilliseconds
                 < MinRefreshIntervalMilliseconds)
@@ -433,6 +444,71 @@ public partial class TrackMapPanel : UserControl
         Rebuild(valid);
         _map3D?.SetTracks(valid);
         PushGatesTo3D();
+    }
+
+    // Within this box every fix is within the batch filter's minimum radius of
+    // any coordinate median. Once that guarantee fails, use the full GPS filter.
+    private static bool WithinFilterRadius((double South, double North, double West, double East) box)
+    {
+        double dy = (box.North - box.South) * TrackProjection.MetersPerDegreeLatitude;
+        double dx = (box.East - box.West) * TrackProjection.MetersPerDegreeLatitude;
+        return dx * dx + dy * dy <= TrackProjection.DefaultOutlierRadiusMeters * TrackProjection.DefaultOutlierRadiusMeters;
+    }
+
+    private static (double, double, double, double) IncludeFix(
+        (double South, double North, double West, double East) box, VehicleSample sample) =>
+        (Math.Min(box.South, sample.Latitude), Math.Max(box.North, sample.Latitude),
+         Math.Min(box.West, sample.Longitude), Math.Max(box.East, sample.Longitude));
+
+    private bool TryAppendLiveTrack(TrackLayer layer)
+    {
+        if (_liveXs is null || _liveYs is null || _projection is null || !layer.IsLive || !layer.IsVisible
+            || _tracks.Count != 1 || _samples.Count < 2) return false;
+        var old = _tracks[0];
+        var history = layer.Samples;
+        int count = _samples.Count;
+        if (old.Name != layer.Name || old.ColorHex != layer.ColorHex || old.SourceIndex != layer.SourceIndex
+            || !Equals(old.Identity, layer.Identity) || history.Count < count
+            || !ReferenceEquals(history[0], _samples[0]) || !ReferenceEquals(history[count - 1], _samples[^1])
+            || Math.Max(1, history.Count / MaxDisplayPoints) != _liveStride) return false;
+
+        var bounds = _liveBounds;
+        for (int i = count; i < history.Count; i++)
+        {
+            if (!TrackProjection.IsValidGps(history[i])) return false;
+            bounds = IncludeFix(bounds, history[i]);
+        }
+        if (!WithinFilterRadius(bounds)) return false;
+        _tracks[0] = layer;
+        if (history.Count == count) return true;
+
+        if ((count - 1) % _liveStride != 0)
+        {
+            _liveXs.RemoveAt(_liveXs.Count - 1);
+            _liveYs.RemoveAt(_liveYs.Count - 1);
+        }
+        for (int i = count; i < history.Count; i++)
+        {
+            var sample = history[i];
+            _samples.Add(sample);
+            _sampleTrackIndex.Add(layer.SourceIndex);
+            if (i % _liveStride != 0 && i != history.Count - 1) continue;
+            var (x, y) = _projection.ToMeters(sample.Latitude, sample.Longitude);
+            _liveXs.Add(x);
+            _liveYs.Add(y);
+        }
+        if (!_userHasAdjustedView && bounds != _liveBounds)
+        {
+            var (minX, minY) = _projection.ToMeters(bounds.South, bounds.West);
+            var (maxX, maxY) = _projection.ToMeters(bounds.North, bounds.East);
+            ApplyFitBounds(minX, maxX, minY, maxY);
+            _tileLayer?.Invalidate(force: false);
+        }
+        _liveBounds = bounds;
+        UpdateCoordinateReadout();
+        CenterCurrentVehicle();
+        _wpfPlot.Refresh();
+        return true;
     }
 
     private static bool AreSameTracks(
@@ -490,6 +566,8 @@ public partial class TrackMapPanel : UserControl
         _tracks.Clear();
         _samples.Clear();
         _sampleTrackIndex.Clear();
+        _liveXs = _liveYs = null;
+        _gateAltitudes.Clear();
         _sampleVisibility.Clear();
         _projection = null;
         _projectionAnchor = null;
@@ -557,6 +635,11 @@ public partial class TrackMapPanel : UserControl
             return;
 
         var (minX, maxX, minY, maxY) = GetBounds(samples, _projection);
+        ApplyFitBounds(minX, maxX, minY, maxY);
+    }
+
+    private void ApplyFitBounds(double minX, double maxX, double minY, double maxY)
+    {
 
         // 全是同一点时给一个最小视野
         if (maxX - minX < 1e-6)
@@ -822,6 +905,7 @@ public partial class TrackMapPanel : UserControl
         _wpfPlot.Plot.Axes.ContinuouslyAutoscale = false;
 
         _track = null;
+        _liveXs = _liveYs = null;
         foreach (var (layer, gps) in filteredLayers)
         {
             if (!layer.IsVisible)
@@ -855,11 +939,23 @@ public partial class TrackMapPanel : UserControl
                 ? "#E05252"
                 : layer.ColorHex;
 
-            // 用 double[] 拷贝：ScottPlot 对 List 只持引用，避免后续被误改
-            // Base track: thin + muted so run overlays read clearly (VBTS-style).
+            if (tracks.Count == 1 && layer.IsLive && gps.Count == layer.Samples.Count)
+            {
+                var origin = gps[0];
+                _liveBounds = (origin.Latitude, origin.Latitude, origin.Longitude, origin.Longitude);
+                foreach (var sample in gps) _liveBounds = IncludeFix(_liveBounds, sample);
+                if (WithinFilterRadius(_liveBounds))
+                {
+                    _liveXs = xs;
+                    _liveYs = ys;
+                    _liveStride = stride;
+                }
+            }
+
+            // ScottPlot reads these UI-thread-owned lists directly on each render.
             var scatter = _wpfPlot.Plot.Add.ScatterLine(
-                xs.ToArray(),
-                ys.ToArray(),
+                xs,
+                ys,
                 ScottPlot.Color.FromHex(colorHex).WithAlpha(0.85));
 
             scatter.LineWidth = 2.4f;
@@ -2256,6 +2352,7 @@ public partial class TrackMapPanel : UserControl
 
     private void RedrawGates()
     {
+        _gateAltitudes.Clear();
         foreach (var p in _gatePlots)
             _wpfPlot.Plot.Remove(p);
         _gatePlots.Clear();
@@ -2306,7 +2403,7 @@ public partial class TrackMapPanel : UserControl
 
     private void PushGatesTo3D()
     {
-        if (_map3D is null)
+        if (!_is3DMode || _map3D is null)
             return;
 
         var selectedId = GateStore.Instance.SelectedId;
@@ -2332,12 +2429,19 @@ public partial class TrackMapPanel : UserControl
 
     private double ResolveGateAltitudeMeters(double latitude, double longitude)
     {
-        VehicleSample? best = null;
-        var bestDist = double.PositiveInfinity;
         const double mPerDegLat = 111320.0;
         var mPerLon = mPerDegLat * Math.Cos(latitude * Math.PI / 180.0);
         var stride = Math.Max(1, _samples.Count / MaxDisplayPoints);
-        for (var i = 0; i < _samples.Count; i += stride)
+        var key = (latitude, longitude);
+        int start = 0;
+        double bestDist = double.PositiveInfinity, altitude = 0;
+        if (_gateAltitudes.TryGetValue(key, out var previous) && previous.Stride == stride)
+        {
+            start = ((previous.Count + stride - 1) / stride) * stride;
+            bestDist = previous.DistanceSq;
+            altitude = previous.Altitude;
+        }
+        for (var i = start; i < _samples.Count; i += stride)
         {
             var sample = _samples[i];
             if (!TrackProjection.IsValidGps(sample))
@@ -2348,11 +2452,10 @@ public partial class TrackMapPanel : UserControl
             if (d2 >= bestDist)
                 continue;
             bestDist = d2;
-            best = sample;
+            altitude = double.IsFinite(sample.Altitude) ? sample.Altitude : 0;
         }
-        if (best is null)
-            return 0;
-        return double.IsFinite(best.Altitude) ? best.Altitude : 0;
+        _gateAltitudes[key] = (_samples.Count, stride, bestDist, altitude);
+        return altitude;
     }
 
     private void PlaceGateAtSample(

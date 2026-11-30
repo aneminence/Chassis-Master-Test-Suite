@@ -19,6 +19,8 @@ public sealed class TrackProjection
     /// </summary>
     public const double MetersPerDegreeLatitude = 111320.0;
 
+    internal const double DefaultOutlierRadiusMeters = 5_000;
+
     /// <summary>
     /// 地球半径（Web Mercator 用），单位米。
     /// </summary>
@@ -160,7 +162,7 @@ public sealed class TrackProjection
     /// </summary>
     public static List<VehicleSample> FilterGpsOutliers(
         IReadOnlyList<VehicleSample> samples,
-        double maxDistanceMeters = 5_000.0)
+        double maxDistanceMeters = DefaultOutlierRadiusMeters)
     {
         var valid = new List<VehicleSample>(Math.Min(samples.Count, 1024));
         foreach (var sample in samples)

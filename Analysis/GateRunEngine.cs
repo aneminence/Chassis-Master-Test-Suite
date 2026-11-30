@@ -23,7 +23,13 @@ public static class GateRunEngine
         IReadOnlyList<GatePassCondition>? passConditions,
         Func<Guid, GateDefinition?>? resolveGate,
         double? minSpeedKph = null,
-        double? maxSpeedKph = null)
+        double? maxSpeedKph = null) =>
+        Compute(samples, startGate, endGate, passConditions, resolveGate, minSpeedKph, maxSpeedKph, new LiveRunScan());
+
+    internal static IReadOnlyList<TestRunResult> Compute(
+        IReadOnlyList<VehicleSample> samples, GateDefinition startGate, GateDefinition endGate,
+        IReadOnlyList<GatePassCondition>? passConditions, Func<Guid, GateDefinition?>? resolveGate,
+        double? minSpeedKph, double? maxSpeedKph, LiveRunScan scan)
     {
         ArgumentNullException.ThrowIfNull(samples);
         ArgumentNullException.ThrowIfNull(startGate);
@@ -33,12 +39,13 @@ public static class GateRunEngine
             return Array.Empty<TestRunResult>();
 
         var results = new List<TestRunResult>();
-        var state = 0; // 0 idle, 1 armed, 2 cooldown
-        var startIndex = -1;
-        var startTs = 0L;
-        var startSpeed = 0.0;
+        var firstPair = scan.Begin(samples);
+        ref int state = ref scan.Phase;
+        ref int startIndex = ref scan.StartIndex;
+        ref long startTs = ref scan.StartTs;
+        ref double startSpeed = ref scan.StartSpeed;
 
-        for (var i = 1; i < samples.Count; i++)
+        for (var i = firstPair; i < samples.Count; i++)
         {
             var prev = samples[i - 1];
             var curr = samples[i];
@@ -80,7 +87,7 @@ public static class GateRunEngine
 
                 results.Add(new TestRunResult
                 {
-                    RunNumber = results.Count + 1,
+                    RunNumber = ++scan.RunCount,
                     StartTimestampMs = startTs,
                     EndTimestampMs = endTs,
                     DurationSeconds = durationS,

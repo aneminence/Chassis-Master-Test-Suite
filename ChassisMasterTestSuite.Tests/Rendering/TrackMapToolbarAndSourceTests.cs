@@ -142,6 +142,7 @@ public class TrackMapToolbarAndSourceTests
             new TrackMapPanel.TrackLayer("hidden", "#42A5F5", hiddenSamples, IsVisible: false, SourceIndex: 7),
             new TrackMapPanel.TrackLayer("visible", "#E05252", visibleSamples, SourceIndex: 9)
         });
+        SetField(controller, "_headingResolver", new VehicleHeadingResolver());
         var cacheField = Controller.GetField("_sampleLocations", BindingFlags.NonPublic | BindingFlags.Instance)!;
         cacheField.SetValue(controller, Activator.CreateInstance(cacheField.FieldType));
         var toCursor = Controller.GetMethod("ToCursorPoint", BindingFlags.NonPublic | BindingFlags.Instance)!;

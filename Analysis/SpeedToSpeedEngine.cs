@@ -40,7 +40,10 @@ public static class SpeedToSpeedEngine
 
     public static IReadOnlyList<TestRunResult> Compute(
         IReadOnlyList<VehicleSample> samples,
-        TestDefinition definition)
+        TestDefinition definition) => Compute(samples, definition, new LiveRunScan());
+
+    internal static IReadOnlyList<TestRunResult> Compute(
+        IReadOnlyList<VehicleSample> samples, TestDefinition definition, LiveRunScan scan)
     {
         ArgumentNullException.ThrowIfNull(samples);
         ArgumentNullException.ThrowIfNull(definition);
@@ -80,11 +83,12 @@ public static class SpeedToSpeedEngine
         }
 
         // 0 = idle (找起点), 1 = armed (找终点), 2 = cooldown
-        var state = 0;
-        var startIndex = -1;
-        var startTs = 0L;
+        var firstPair = scan.Begin(samples);
+        ref int state = ref scan.Phase;
+        ref int startIndex = ref scan.StartIndex;
+        ref long startTs = ref scan.StartTs;
 
-        for (var i = 1; i < samples.Count; i++)
+        for (var i = firstPair; i < samples.Count; i++)
         {
             var prev = samples[i - 1];
             var curr = samples[i];
@@ -167,7 +171,7 @@ public static class SpeedToSpeedEngine
 
             results.Add(new TestRunResult
             {
-                RunNumber = results.Count + 1,
+                RunNumber = ++scan.RunCount,
                 StartTimestampMs = startTs,
                 EndTimestampMs = endTs,
                 DurationSeconds = durationS,

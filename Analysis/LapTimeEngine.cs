@@ -10,7 +10,11 @@ public static class LapTimeEngine
     public static IReadOnlyList<TestRunResult> Compute(
         IReadOnlyList<VehicleSample> samples,
         GateDefinition startFinish,
-        IReadOnlyList<GateDefinition> sectorGates)
+        IReadOnlyList<GateDefinition> sectorGates) => Compute(samples, startFinish, sectorGates, new LiveRunScan());
+
+    internal static IReadOnlyList<TestRunResult> Compute(
+        IReadOnlyList<VehicleSample> samples, GateDefinition startFinish, IReadOnlyList<GateDefinition> sectorGates,
+        LiveRunScan scan)
     {
         ArgumentNullException.ThrowIfNull(samples);
         ArgumentNullException.ThrowIfNull(startFinish);
@@ -18,7 +22,7 @@ public static class LapTimeEngine
         if (samples.Count < 2 || !startFinish.IsValid || sectorGates.Any(g => !g.IsValid))
             return Array.Empty<TestRunResult>();
 
-        var finishCrossings = FindCrossings(samples, startFinish);
+        var finishCrossings = FindCrossings(samples, startFinish, scan);
         var results = new List<TestRunResult>();
         for (var lapIndex = 1; lapIndex < finishCrossings.Count; lapIndex++)
         {
@@ -69,7 +73,7 @@ public static class LapTimeEngine
 
             results.Add(new TestRunResult
             {
-                RunNumber = results.Count + 1,
+                RunNumber = ++scan.RunCount,
                 StartTimestampMs = start.TimestampMs,
                 EndTimestampMs = end.TimestampMs,
                 DurationSeconds = lapSeconds,
@@ -87,16 +91,24 @@ public static class LapTimeEngine
         return results;
     }
 
-    private static List<Crossing> FindCrossings(IReadOnlyList<VehicleSample> samples, GateDefinition gate)
+    private static List<Crossing> FindCrossings(IReadOnlyList<VehicleSample> samples, GateDefinition gate, LiveRunScan scan)
     {
+        var firstPair = scan.Begin(samples);
         var result = new List<Crossing>();
-        for (var i = 1; i < samples.Count; i++)
+        if (scan.StartIndex >= 0)
+            result.Add(new Crossing(scan.StartIndex, scan.StartTs, scan.StartFraction));
+        for (var i = firstPair; i < samples.Count; i++)
         {
             if (!GateCrossing.TryCrossSamples(gate, samples[i - 1], samples[i], out var fraction))
                 continue;
             var timestamp = InterpolateTimestamp(samples[i - 1].Timestamp, samples[i].Timestamp, fraction);
             if (result.Count == 0 || timestamp - result[^1].TimestampMs >= 1000)
+            {
                 result.Add(new Crossing(i, timestamp, fraction));
+                scan.StartIndex = i;
+                scan.StartTs = timestamp;
+                scan.StartFraction = fraction;
+            }
         }
         return result;
     }

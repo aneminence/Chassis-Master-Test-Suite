@@ -219,7 +219,7 @@ public partial class MainWindow : Window
     private bool _gateXCacheDirty = true;
     private string? _gateXCacheAxisId;
     private int _gateXCacheSampleCount;
-    private long _gateXCacheSampleStamp;
+    private VehicleSample? _gateXFirst, _gateXLast;
 
     /// <summary>Throttle Dashboard/map cursor push while dragging the yellow scrubber.</summary>
     private DispatcherTimer? _cursorMapThrottleTimer;
@@ -291,7 +291,7 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         // P0 Test Results：注入历史快照提供者（Replay / 实时缓冲）
-        TestResultsPanelControl.GetSamples = GetHistorySnapshotForAnalysis;
+        TestResultsPanelControl.GetSamples = GetHistorySnapshot;
         TestResultsPanelControl.GetSampleSources = GetTestSampleSources;
         TestResultsPanelControl.ResultsAnnotated += OnTestResultsAnnotated;
         TestResultsPanelControl.SelectedRunChanged += OnTestResultRunSelected;
@@ -336,6 +336,8 @@ public partial class MainWindow : Window
         };
         MathsChannelStore.Instance.Changed += (_, _) =>
         {
+            foreach (var plot in _plots) plot.LiveSeries = null;
+            InvalidateGateXCache();
             // Persist maths immediately (not only debounced) so restart keeps formulas
             // even if the process is killed before the 800ms timer fires.
             if (!_restoringSession)
@@ -344,7 +346,8 @@ public partial class MainWindow : Window
                 ScheduleSessionMemorySave();
         };
 
-        _uiTimer = new DispatcherTimer
+        // Keep telemetry visible while satellite tiles and layout continuously queue render work.
+        _uiTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
             Interval = TimeSpan.FromMilliseconds(100)
         };
@@ -3781,6 +3784,16 @@ public partial class MainWindow : Window
             plot.LockedLimits ?? scottPlot.Axes.GetLimits();
 
 
+        if (!_isOfflineMode && !_historyOfflineMode && !IsCompareModeActive && !UseLiveVehicleLayers()
+            && selectedXSignal == ChannelIds.AxisTime
+            && selectedChannels.Count == 1 && history.Count >= 2)
+        {
+            RefreshLiveTimeCurve(plot, history, selectedChannels[0].ChannelId, previousLimits);
+            return;
+        }
+
+        plot.LiveSeries = null;
+        plot.LiveScatter = null;
         scottPlot.Clear();
         // Clear cached overlay handles even when an empty/hidden plot returns early.
         plot.CursorLine = null;
@@ -4150,6 +4163,58 @@ public partial class MainWindow : Window
     // 更新 Plot 标题
     // ============================================================
 
+    private void RefreshLiveTimeCurve(PlotDefinition plot, IReadOnlyList<VehicleSample> history,
+        string channelId, ScottPlot.AxisLimits previousLimits)
+    {
+        var control = plot.WpfPlot!;
+        var chart = control.Plot;
+        if (plot.LiveSeries?.ChannelId != channelId)
+        {
+            plot.LiveSeries = new LiveCurveSeries(channelId);
+            plot.LiveScatter = null;
+        }
+        var series = plot.LiveSeries;
+        int buckets = Math.Clamp((int)control.ActualWidth, 256, 2048);
+        var (start, end) = PlotDownsampler.FindVisibleIndexRange(history.Count,
+            i => GetAxisValue(history[i], ChannelIds.AxisTime), previousLimits.Left, previousLimits.Right,
+            useFullRange: XAxisAutoScaleCheckBox.IsChecked == true);
+        if (end - start < 2) (start, end) = (0, history.Count);
+        series.Update(history, buckets, sample => GetSignalValue(sample, channelId), start, end - start);
+        if (plot.LiveScatter is null || !chart.GetPlottables().Contains(plot.LiveScatter))
+        {
+            chart.Clear();
+            ClearCompareEdgeLegend(chart);
+            plot.CursorLine = null;
+            plot.CursorReadout = null;
+            plot.IsTimeAxis = true;
+            plot.LiveScatter = chart.Add.Scatter(series.X, series.Y);
+            plot.LiveScatter.LineWidth = 1;
+            plot.LiveScatter.MarkerSize = 0;
+            chart.Legend.IsVisible = true;
+            ApplyDarkPlotStyle(control);
+            ApplyDateTimeAxisIfNeeded(plot, ChannelIds.AxisTime);
+        }
+        chart.Title(plot.Name);
+        chart.XLabel(GetAxisLabel(ChannelIds.AxisTime));
+        chart.YLabel("Value");
+        plot.LiveScatter.LegendText = $"{GetSignalDisplayName(channelId)} ({GetSignalUnit(channelId)})";
+        plot.LastXs = series.X.ToArray();
+        plot.LastSamples = series.Samples.ToArray();
+        plot.LastChannelSeries.Clear();
+        plot.LastChannelSeries.Add((channelId, series.Y.ToArray()));
+        double min = double.PositiveInfinity, max = double.NegativeInfinity;
+        foreach (var y in series.Y)
+        {
+            if (!double.IsFinite(y)) continue;
+            min = Math.Min(min, y);
+            max = Math.Max(max, y);
+        }
+        if (min > max) { min = 0; max = 1; }
+        ApplyAxisLimitsAfterRebuild(plot, chart, plot.LastXs, min, max, previousLimits);
+        ApplyPlotOverlays(plot);
+        control.Refresh();
+    }
+
     private void RefreshPlotTitle(
         PlotDefinition plot)
     {
@@ -4259,19 +4324,18 @@ public partial class MainWindow : Window
     {
         var samples = GetGatePlotSamples();
         var xChannel = XAxisSelector.SelectedValue as string ?? ChannelIds.AxisTime;
-        var stamp = samples.Count > 0 ? samples[^1].Timestamp : 0L;
-        if (!_gateXCacheDirty
-            && string.Equals(_gateXCacheAxisId, xChannel, StringComparison.Ordinal)
-            && _gateXCacheSampleCount == samples.Count
-            && _gateXCacheSampleStamp == stamp)
-            return;
-
-        _cachedGateXs.Clear();
+        bool appended = !_gateXCacheDirty && _gateXCacheAxisId == xChannel && _gateXCacheSampleCount > 0
+            && samples.Count >= _gateXCacheSampleCount && ReferenceEquals(samples[0], _gateXFirst)
+            && ReferenceEquals(samples[_gateXCacheSampleCount - 1], _gateXLast);
+        if (appended && samples.Count == _gateXCacheSampleCount) return;
+        if (!appended) _cachedGateXs.Clear();
+        int firstPair = appended ? _gateXCacheSampleCount : 1;
         foreach (var gate in GateStore.Instance.Gates)
         {
             if (!gate.IsValid)
                 continue;
-            if (!TryFindGateCrossingX(gate, samples, xChannel, out var x))
+            if (appended && _cachedGateXs.Any(hit => hit.Id == gate.Id)) continue;
+            if (!TryFindGateCrossingX(gate, samples, xChannel, firstPair, out var x))
                 continue;
             var colorHex = string.IsNullOrWhiteSpace(gate.ColorHex) ? "#3FBF6F" : gate.ColorHex;
             _cachedGateXs.Add((gate.Id, x, colorHex));
@@ -4280,7 +4344,8 @@ public partial class MainWindow : Window
         _gateXCacheDirty = false;
         _gateXCacheAxisId = xChannel;
         _gateXCacheSampleCount = samples.Count;
-        _gateXCacheSampleStamp = stamp;
+        _gateXFirst = samples.Count == 0 ? null : samples[0];
+        _gateXLast = samples.Count == 0 ? null : samples[^1];
     }
 
     private void ScheduleCursorMapUpdate()
@@ -5977,10 +6042,11 @@ public partial class MainWindow : Window
         GateDefinition gate,
         IReadOnlyList<VehicleSample> samples,
         string xChannel,
+        int firstPair,
         out double x)
     {
         x = 0;
-        for (var i = 1; i < samples.Count; i++)
+        for (var i = firstPair; i < samples.Count; i++)
         {
             var a = samples[i - 1];
             var b = samples[i];
@@ -6445,6 +6511,8 @@ public partial class MainWindow : Window
         if (_isOfflineMode || _historyOfflineMode || history.Count == 0)
             return Array.Empty<LivePlotLayer>();
 
+        if (!UseLiveVehicleLayers()) return Array.Empty<LivePlotLayer>();
+
         var groups = new Dictionary<string, List<VehicleSample>>(StringComparer.Ordinal);
         foreach (var sample in history)
         {
@@ -6633,14 +6701,13 @@ public partial class MainWindow : Window
     {
         if (_isOfflineMode && _offlineFiles.Count > 0)
         {
-            var defs = MathsChannelStore.Instance.Definitions;
             return _offlineFiles.Files
                 .Select(f => new SampleSource
                 {
                     Id = f.Id,
                     Label = f.DisplayName,
                     ColorHex = f.ColorHex,
-                    Samples = MathsEnricher.Apply(f.Samples, defs)
+                    Samples = f.Samples
                 })
                 .ToList();
         }
@@ -6657,7 +6724,7 @@ public partial class MainWindow : Window
                 {
                     Label = layer.Label,
                     ColorHex = layer.ColorHex,
-                    Samples = MathsEnricher.Apply(layer.Samples, MathsChannelStore.Instance.Definitions)
+                    Samples = layer.Samples
                 })
                 .ToList();
         }
@@ -6668,7 +6735,7 @@ public partial class MainWindow : Window
             {
                 Label = "Live",
                 ColorHex = ThemeBrushes.Hex("AccentBrush", "#C8A34A"),
-                Samples = MathsEnricher.Apply(live, MathsChannelStore.Instance.Definitions)
+                Samples = live
             }
         };
     }
@@ -8826,6 +8893,8 @@ public partial class MainWindow : Window
         public ScottPlot.AxisLimits? LockedLimits { get; set; }
 
         /// <summary>最近一次绘制的 X / 各通道 Y，供光标插值。</summary>
+        public LiveCurveSeries? LiveSeries { get; set; }
+        public ScottPlot.Plottables.Scatter? LiveScatter { get; set; }
         public double[]? LastXs { get; set; }
 
         /// <summary>与 LastXs 对齐的样本缓存，供 Dashboard 冻结读数。</summary>
