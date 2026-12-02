@@ -11,6 +11,10 @@ public sealed class OfflineFileEntry
 
     public required string FilePath { get; set; }
 
+    public SessionMetadata? CaptureMetadata { get; set; }
+
+    public bool IsUnsavedCapture => CaptureMetadata is not null;
+
     public required string DisplayName { get; set; }
 
     public required IReadOnlyList<VehicleSample> Samples { get; set; }
@@ -193,6 +197,7 @@ public sealed class OfflineFileSet
         if (entry is null)
             return false;
         entry.FilePath = filePath;
+        entry.CaptureMetadata = null;
         entry.DisplayName = string.IsNullOrWhiteSpace(displayName)
             ? System.IO.Path.GetFileName(filePath)
             : displayName.Trim();

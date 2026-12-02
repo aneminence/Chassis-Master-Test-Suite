@@ -16,6 +16,7 @@
 | 主题 | 产品线 | 说明 |
 |------|--------|------|
 | Win Studio 外壳 | C | Layout / Load / Online·Offline / 录制 |
+| 在线分段采集 | C | [重新记录与离线选存](prds/20261130-online-record-again.md) |
 | 曲线与多文件对比 | C | ScottPlot、光标联动、Measure |
 | Test Results | C/S | Accel/Decel/Custom/Gate、CSV、Pass 高亮 |
 | Track Map + 底图 | C | 门点、`.vbts` 门导入、在线瓦片（国内可达性仍有使用端风险） |

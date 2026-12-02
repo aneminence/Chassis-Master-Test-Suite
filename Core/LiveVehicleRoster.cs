@@ -40,6 +40,12 @@ public sealed class LiveVehicleRoster
         Interlocked.Exchange(ref _colorCursor, 0);
     }
 
+    public void ResetSamples()
+    {
+        foreach (var entry in _entries.Values)
+            entry.ResetSamples();
+    }
+
     public bool Remove(string vehicleId)
     {
         if (string.IsNullOrWhiteSpace(vehicleId))
@@ -269,6 +275,16 @@ public sealed class LiveVehicleRoster
         public bool HasCustomLabel { get; private set; }
         public bool IsVisible { get; set; }
         public VehicleSample? Latest { get; private set; }
+
+        public void ResetSamples()
+        {
+            lock (_gate)
+            {
+                Latest = null;
+                Array.Clear(_trail);
+                _head = _count = 0;
+            }
+        }
 
         public void SetCustomLabel(string label)
         {

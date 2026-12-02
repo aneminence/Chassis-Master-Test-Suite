@@ -624,6 +624,13 @@ public partial class MainWindow : Window
         if (ElapsedTimeText is null)
             return;
 
+        if (_segmentClockActive && !_isOfflineMode && !_historyOfflineMode)
+        {
+            var time = TimeSpan.FromSeconds(_latestSample?.GetChannel(ChannelIds.ElapsedTest) ?? 0);
+            ElapsedTimeText.Text = $"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}.{time.Milliseconds / 100}";
+            return;
+        }
+
         if (_recordingSession.RecordingStartTimestamp is null ||
             _latestSample is null)
         {
@@ -690,6 +697,11 @@ public partial class MainWindow : Window
     {
         if (loaded.Warning is { } warning)
             MessageBox.Show(this, warning, "XCOM", MessageBoxButton.OK, MessageBoxImage.Warning);
+        if (!_isOfflineMode && !_historyOfflineMode && loaded.Tracks.Count > 0)
+        {
+            EndLiveSegment(enterOffline: true);
+            ApplyModeUi();
+        }
         if (loaded.Metadata is { } metadata)
         {
             SessionMetadata.Current = metadata;
@@ -803,6 +815,8 @@ public partial class MainWindow : Window
         RemergeMathsChannels();
         RefreshChannelSelectorsFromRegistry();
 
+        _lastLoadedChannelCount = ChannelRegistry.Instance.AvailablePlotChannels.Count;
+
         // Offline history is the complete selected file. Do not copy it into
         // the bounded live buffer: long recordings would lose their beginning.
         var primary = _offlineFiles.Primary!;
@@ -842,6 +856,7 @@ public partial class MainWindow : Window
 
         foreach (var file in _offlineFiles.Files)
         {
+            if (file.IsUnsavedCapture && !_isOfflineMode && !_historyOfflineMode) continue;
             var isSelected = file.Id == selectedId;
             var isDirty = _kmlEditSessions.TryGetValue(file.Id, out var edit) && edit.IsDirty;
 
@@ -858,7 +873,7 @@ public partial class MainWindow : Window
                 VerticalAlignment = VerticalAlignment.Center,
                 Cursor = Cursors.Hand,
                 Tag = file.Id,
-                ToolTip = isSelected
+                ToolTip = file.IsUnsavedCapture ? Loc.T("Capture.Pending", file.DisplayName) : isSelected
                     ? $"Selected: {file.FilePath}" + (isDirty ? " · modified, not saved" : "")
                     : Loc.T("Curves.FocusFileTip", file.DisplayName)
             };
@@ -885,7 +900,8 @@ public partial class MainWindow : Window
 
             var name = new TextBlock
             {
-                Text = file.DisplayName + (isDirty ? " *" : ""),
+                Text = file.IsUnsavedCapture ? Loc.T("Capture.Pending", file.DisplayName)
+                    : file.DisplayName + (isDirty ? " *" : ""),
                 Opacity = file.IsVisible ? 1.0 : 0.5,
                 Foreground = (Brush)FindResource("TextPrimary"),
                 FontSize = 11,
@@ -907,6 +923,17 @@ public partial class MainWindow : Window
                 BeginOfflineFileRename(chip, renameTarget);
             };
             row.Children.Add(name);
+
+            if (file.IsUnsavedCapture)
+            {
+                var save = new Button
+                {
+                    Content = Loc.T("Capture.Save"), Tag = file.Id,
+                    Style = TryFindResource("ToolButtonStyle") as Style
+                };
+                save.Click += SaveCaptureButton_Click;
+                row.Children.Add(save);
+            }
 
             var colorBtn = new Button
             {
@@ -931,7 +958,7 @@ public partial class MainWindow : Window
                 Padding = new Thickness(0),
                 Tag = file.Id,
                 Style = TryFindResource("ToolButtonStyle") as Style,
-                ToolTip = "Close this file"
+                ToolTip = file.IsUnsavedCapture ? Loc.T("Capture.Discard") : "Close this file"
             };
             close.Click += CloseOfflineFileChip_Click;
             row.Children.Add(close);
@@ -1354,7 +1381,8 @@ public partial class MainWindow : Window
         var result = OfflineFileRename.Apply(_offlineFiles, file.Id, requested);
         if (result.Status == OfflineFileRenameStatus.Success &&
             !string.IsNullOrWhiteSpace(result.PreviousFilePath) &&
-            !string.IsNullOrWhiteSpace(result.FilePath))
+            !string.IsNullOrWhiteSpace(result.FilePath) &&
+            !file.IsUnsavedCapture)
         {
             RetargetFileMemory(result.PreviousFilePath, result.FilePath);
         }
@@ -1485,14 +1513,18 @@ public partial class MainWindow : Window
         if (_multiDeviceRecording.IsRecording)
             await _multiDeviceRecording.StopDeviceAsync(id);
 
-        _liveRoster.Remove(id);
-        _liveVehicleEnrich.Remove(id);
-        _sampleHistory.RemoveWhere(sample =>
-            string.Equals(
-                string.IsNullOrWhiteSpace(sample.VehicleId) ? "default" : sample.VehicleId.Trim(),
-                id,
-                StringComparison.Ordinal));
-        _latestSample = _liveRoster.GetFocusLatest();
+        lock (_liveSegmentGate)
+        {
+            _liveRoster.Remove(id);
+            _liveVehicleEnrich.Remove(id);
+            _sampleHistory.RemoveWhere(sample =>
+                string.Equals(
+                    string.IsNullOrWhiteSpace(sample.VehicleId) ? "default" : sample.VehicleId.Trim(),
+                    id,
+                    StringComparison.Ordinal));
+            _latestSample = _liveRoster.GetFocusLatest();
+        }
+
         RebuildOfflineFileChips();
         RefreshAllPlots(force: true);
         UpdateNumericDisplay();
@@ -1528,7 +1560,7 @@ public partial class MainWindow : Window
             return;
         e.Handled = true;
         var file = _offlineFiles.Files.First(f => f.Id == id);
-        _fileVisibilityMemory[file.FilePath] = file.IsVisible;
+        if (!file.IsUnsavedCapture) _fileVisibilityMemory[file.FilePath] = file.IsVisible;
         _visibleRunCache.Clear();
         // Keep the cursor's X coordinate and recompute visible-file readouts.
         foreach (var plot in _plots)
@@ -1602,7 +1634,7 @@ public partial class MainWindow : Window
             return;
 
         var file = _offlineFiles.Files.FirstOrDefault(f => f.Id == id);
-        if (file is not null)
+        if (file is { IsUnsavedCapture: false })
             _fileColorMemory[file.FilePath] = file.ColorHex;
 
         RebuildOfflineFileChips();
@@ -1735,11 +1767,13 @@ public partial class MainWindow : Window
         if (sender is not Button { Tag: Guid id })
             return;
 
-        if (!ConfirmLeaveKmlEdit(id))
+        if (!ConfirmDiscardCaptures(_offlineFiles.Files.Count(f => f.Id == id && f.IsUnsavedCapture)) || !ConfirmLeaveKmlEdit(id))
             return;
         _kmlEditSessions.Remove(id);
         _offlineFiles.Remove(id);
+        UpdatePendingCaptureCount();
         ApplyOfflineDataset();
+        UpdateOfflineFileStatusLabels();
         UpdateKmlEditUi();
         SaveSessionMemory();
     }
@@ -1844,6 +1878,7 @@ public partial class MainWindow : Window
 
     private void CloseAllVboButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!ConfirmDiscardCaptures(_offlineFiles.Files.Count(f => f.IsUnsavedCapture))) return;
         foreach (var id in _offlineFiles.Files.Select(f => f.Id).ToList())
         {
             if (!ConfirmLeaveKmlEdit(id))
@@ -1851,6 +1886,7 @@ public partial class MainWindow : Window
         }
         _kmlEditSessions.Clear();
         _offlineFiles.Clear();
+        UpdatePendingCaptureCount();
         ApplyOfflineDataset();
         UpdateKmlEditUi();
         UpdateOfflineFileStatusLabels();
@@ -1893,14 +1929,18 @@ public partial class MainWindow : Window
 
         // Switch display to live. Keep opened offline VBO files in memory
         // (VBTS-style): Offline tools hide, but switching back restores them.
-        _historyOfflineMode = false;
-        _sampleHistory.Clear();
-        _latestSample = null;
-        _liveSessionOriginMs = null;
-        _liveDistanceM = 0;
-        _livePreviousSample = null;
-        _liveRoster.Clear();
-        _liveVehicleEnrich.Clear();
+        lock (_liveSegmentGate)
+        {
+            _historyOfflineMode = false;
+            _sampleHistory.Clear();
+            _latestSample = null;
+            _liveSessionOriginMs = null;
+            _liveDistanceM = 0;
+            _livePreviousSample = null;
+            _liveRoster.Clear();
+            _liveVehicleEnrich.Clear();
+        }
+
         ChannelRegistry.Instance.SetLiveCore();
         RefreshChannelSelectorsFromRegistry();
         RefreshAllPlots(force: true);
@@ -1915,7 +1955,7 @@ public partial class MainWindow : Window
 
     private async Task EnterOfflineModeAsync(bool stopOnline)
     {
-        _isOfflineMode = true;
+        EndLiveSegment(enterOffline: true);
         ApplyModeUi();
 
         if (stopOnline)
@@ -1978,6 +2018,12 @@ public partial class MainWindow : Window
     {
         if (OnlineModeButton is null || OfflineModeButton is null)
             return;
+
+        RecordAgainButton.Visibility = _isOfflineMode ? Visibility.Collapsed : Visibility.Visible;
+        ClearOfflineButton.Visibility = _isOfflineMode ? Visibility.Visible : Visibility.Collapsed;
+        Grid.SetRow(CurveFilesBar, _isOfflineMode ? 1 : 0);
+        Grid.SetColumn(CurveFilesBar, _isOfflineMode ? 0 : 2);
+        Grid.SetColumnSpan(CurveFilesBar, _isOfflineMode ? 6 : 1);
 
         // Mutual exclusive highlight. Online mode shows connected devices in the Files row.
         if (_isOfflineMode)
@@ -2181,6 +2227,9 @@ public partial class MainWindow : Window
             OfflineModeButton.Content = Loc.T("Toolbar.Offline");
             OfflineModeButton.ToolTip = Loc.T("Toolbar.OfflineTip");
         }
+        RecordAgainButton.Content = Loc.T("Capture.Restart");
+        RecordAgainButton.ToolTip = Loc.T("Capture.RestartTip");
+        UpdatePendingCaptureCount();
         if (ClearOfflineButton is not null)
         {
             ClearOfflineButton.Content = Loc.T("Toolbar.Clear");
@@ -2218,6 +2267,8 @@ public partial class MainWindow : Window
             XAxisLabelText.Text = Loc.T("Curves.XAxis");
         if (XAxisAutoScaleCheckBox is not null)
             XAxisAutoScaleCheckBox.Content = Loc.T("Curves.XAutoScale");
+        if (FollowMinuteCheckBox is not null)
+            FollowMinuteCheckBox.Content = Loc.T("Curves.FollowMinute");
         if (AddGateAtCursorButton is not null)
         {
             AddGateAtCursorButton.Content = Loc.T("Curves.AddGate");
@@ -2754,16 +2805,36 @@ public partial class MainWindow : Window
     }
 
 
-    private void XAxisAutoScaleCheckBox_Changed(
+    private bool CanFollowLastMinute =>
+        !_isOfflineMode && !_historyOfflineMode && !IsCompareModeActive &&
+        (XAxisSelector.SelectedValue is null || Equals(XAxisSelector.SelectedValue, ChannelIds.AxisTime));
+
+    private void UpdateFollowMinuteAvailability()
+    {
+        FollowMinuteCheckBox.IsEnabled = CanFollowLastMinute;
+        if (!FollowMinuteCheckBox.IsEnabled && FollowMinuteCheckBox.IsChecked == true)
+            XAxisAutoScaleCheckBox.IsChecked = true;
+    }
+
+    private void CurveXMode_Changed(
         object sender,
         RoutedEventArgs e)
     {
         if (!IsInitialized || _suppressAutoScaleCheckboxRefresh)
             return;
 
-        // 手动取消 Auto X：立刻锁定当前范围
-        if (XAxisAutoScaleCheckBox.IsChecked != true)
+        if (sender is CheckBox { IsChecked: true } selected)
+        {
+            var other = selected == FollowMinuteCheckBox ? XAxisAutoScaleCheckBox : FollowMinuteCheckBox;
+            _suppressAutoScaleCheckboxRefresh = true;
+            try { other.IsChecked = false; }
+            finally { _suppressAutoScaleCheckboxRefresh = false; }
+        }
+        else
+        {
+            // Leaving either automatic mode freezes the currently displayed window.
             CaptureLockedLimitsFromPlots();
+        }
 
         RefreshAllPlots(force: true);
         ScheduleSessionMemorySave();
@@ -3753,6 +3824,7 @@ public partial class MainWindow : Window
 
         try
         {
+            UpdateFollowMinuteAvailability();
             // One stable active list for all plots and map/cursor synchronization.
             var history = GetHistorySnapshot();
 
@@ -3895,18 +3967,31 @@ public partial class MainWindow : Window
                 : ChannelIds.AxisTime;
 
 
-        var selectedChannels =
-            plot.Channels.ToList();
+        var scottPlot = plot.WpfPlot.Plot;
+        var limits = plot.LockedLimits ?? scottPlot.Axes.GetLimits();
+        var follow = FollowMinuteCheckBox.IsChecked == true && CanFollowLastMinute && history.Count > 0;
+        if (follow)
+        {
+            var right = GetAxisValue(history[^1], ChannelIds.AxisTime);
+            limits = new ScottPlot.AxisLimits(right - TimeSpan.FromMinutes(1).TotalDays, right,
+                limits.Bottom, limits.Top);
+        }
 
+        RebuildCurve(plot, history, selectedXSignal, limits);
+        // Empty plots and the first sample can return before the normal axis setup.
+        if (follow && plot.LastXs is null)
+        {
+            ApplyDateTimeAxisIfNeeded(plot, selectedXSignal);
+            scottPlot.Axes.SetLimitsX(limits.Left, limits.Right);
+        }
+        plot.WpfPlot.Refresh();
+    }
 
-        var scottPlot =
-            plot.WpfPlot.Plot;
-
-
-        // 记住用户拖动/缩放后的轴范围（非 Auto 时）。
-        // 优先用 LockedLimits：避免上一帧 DateTimeTicksBottom 把 GetLimits 冲成数据范围。
-        var previousLimits =
-            plot.LockedLimits ?? scottPlot.Axes.GetLimits();
+    private void RebuildCurve(PlotDefinition plot, IReadOnlyList<VehicleSample> history,
+        string selectedXSignal, ScottPlot.AxisLimits previousLimits)
+    {
+        var scottPlot = plot.WpfPlot!.Plot;
+        var selectedChannels = plot.Channels.ToList();
 
 
         if (!_isOfflineMode && !_historyOfflineMode && !IsCompareModeActive && !UseLiveVehicleLayers()
@@ -3936,7 +4021,6 @@ public partial class MainWindow : Window
             scottPlot.XLabel(GetAxisLabel(selectedXSignal));
             ApplyDateTimeAxisIfNeeded(plot, selectedXSignal);
             RefreshPlotTitle(plot);
-            plot.WpfPlot.Refresh();
             return;
         }
 
@@ -3950,7 +4034,6 @@ public partial class MainWindow : Window
         if (IsCompareModeActive)
         {
             DrawCompareOverlay(plot, scottPlot, selectedChannels, previousLimits);
-            plot.WpfPlot.Refresh();
             return;
         }
 
@@ -3977,7 +4060,6 @@ public partial class MainWindow : Window
                 ApplyDarkPlotStyle(plot.WpfPlot);
                 ApplyPlotOverlays(plot);
                 RefreshPlotTitle(plot);
-                plot.WpfPlot.Refresh();
                 return;
             }
         }
@@ -3987,7 +4069,6 @@ public partial class MainWindow : Window
             ApplyDarkPlotStyle(plot.WpfPlot);
             ApplyPlotOverlays(plot);
             RefreshPlotTitle(plot);
-            plot.WpfPlot.Refresh();
             return;
         }
 
@@ -4010,7 +4091,6 @@ public partial class MainWindow : Window
             ApplyDarkPlotStyle(plot.WpfPlot);
             ApplyDateTimeAxisIfNeeded(plot, selectedXSignal);
             ApplyPlotOverlays(plot);
-            plot.WpfPlot.Refresh();
             return;
         }
 
@@ -4058,7 +4138,6 @@ public partial class MainWindow : Window
             ApplyDarkPlotStyle(plot.WpfPlot);
             ApplyPlotOverlays(plot);
             RefreshPlotTitle(plot);
-            plot.WpfPlot.Refresh();
             return;
         }
 
@@ -4173,7 +4252,6 @@ public partial class MainWindow : Window
                 var limitXs = double.IsFinite(minX) && double.IsFinite(maxX) ? new[] { minX, maxX } : xs;
                 ApplyAxisLimitsAfterRebuild(plot, scottPlot, limitXs, minY, maxY, previousLimits);
                 ApplyPlotOverlays(plot);
-                plot.WpfPlot.Refresh();
                 return;
             }
             else
@@ -4277,9 +4355,6 @@ public partial class MainWindow : Window
             previousLimits);
 
         ApplyPlotOverlays(plot);
-
-
-        plot.WpfPlot.Refresh();
     }
 
 
@@ -4917,6 +4992,7 @@ public partial class MainWindow : Window
         _suppressAutoScaleCheckboxRefresh = true;
         try
         {
+            FollowMinuteCheckBox.IsChecked = false;
             if (XAxisAutoScaleCheckBox.IsChecked == true)
                 XAxisAutoScaleCheckBox.IsChecked = false;
 
@@ -5740,9 +5816,11 @@ public partial class MainWindow : Window
 
     private void RefreshAllPlotsForCompareMode()
     {
+        UpdateFollowMinuteAvailability();
         _forcePlotRebuild = true;
+        var history = GetHistorySnapshot();
         foreach (var plot in _plots)
-            RefreshPlot(plot, GetHistorySnapshot());
+            RefreshPlot(plot, history);
     }
 
     private bool IsCompareModeActive => _compareRuns.Count >= 2;
@@ -6709,7 +6787,6 @@ public partial class MainWindow : Window
             ApplyDarkPlotStyle(plot.WpfPlot);
             ApplyDateTimeAxisIfNeeded(plot, selectedXSignal);
             ApplyPlotOverlays(plot);
-            plot.WpfPlot.Refresh();
             return;
         }
 
@@ -6819,7 +6896,6 @@ public partial class MainWindow : Window
             : plot.LastXs ?? Array.Empty<double>();
         ApplyAxisLimitsAfterRebuild(plot, scottPlot, limitXs, minY, maxY, previousLimits);
         ApplyPlotOverlays(plot);
-        plot.WpfPlot.Refresh();
     }
 
     private IReadOnlyList<SampleSource> GetTestSampleSources()
@@ -7873,12 +7949,16 @@ public partial class MainWindow : Window
         // Live Remote/UDP/GSpot: drop any plot cursor so Dashboard tracks _latestSample
         // continuously (VBTS freeze only applies after the user places a new cursor).
         ClearPlotCursors();
-        _liveRoster.Clear();
-        _liveVehicleEnrich.Clear();
-        _liveSessionOriginMs = null;
-        _liveDistanceM = 0;
-        _livePreviousSample = null;
-        _latestSample = null;
+        lock (_liveSegmentGate)
+        {
+            _liveRoster.Clear();
+            _liveVehicleEnrich.Clear();
+            _liveSessionOriginMs = null;
+            _liveDistanceM = 0;
+            _livePreviousSample = null;
+            _latestSample = null;
+        }
+
         ChannelRegistry.Instance.SetLiveCore();
 
         // Remote connect waits for Connected first; samples may already have called
@@ -7962,34 +8042,36 @@ public partial class MainWindow : Window
         // pre-zero (or first post-zero) point while curves keep appending live samples.
         ClearPlotCursors();
 
-        var clearAll = string.IsNullOrWhiteSpace(deviceId) || _liveRoster.Count <= 1;
-        if (clearAll)
+        lock (_liveSegmentGate)
         {
-            _sampleHistory.Clear();
-            _latestSample = null;
-            _liveSessionOriginMs = null;
-            _liveDistanceM = 0;
-            _livePreviousSample = null;
-            _liveRoster.Clear();
-            _liveVehicleEnrich.Clear();
-        }
-        else
-        {
-            var id = deviceId!;
-            _sampleHistory.RemoveWhere(s =>
-                string.Equals(s.VehicleId, id, StringComparison.Ordinal));
-            _liveRoster.Remove(id);
-            _liveVehicleEnrich.Remove(id);
-            if (string.Equals(_latestSample?.VehicleId, id, StringComparison.Ordinal))
+            var clearAll = string.IsNullOrWhiteSpace(deviceId) || _liveRoster.Count <= 1;
+            if (clearAll)
             {
-                _latestSample = _liveRoster.GetFocusLatest();
-                var focus = _liveRoster.GetFocusLatest();
-                _livePreviousSample = focus;
-                _liveSessionOriginMs = focus?.Timestamp;
+                _sampleHistory.Clear();
+                _latestSample = null;
+                _liveSessionOriginMs = null;
                 _liveDistanceM = 0;
+                _livePreviousSample = null;
+                _liveRoster.Clear();
+                _liveVehicleEnrich.Clear();
+            }
+            else
+            {
+                var id = deviceId!;
+                _sampleHistory.RemoveWhere(s =>
+                    string.Equals(s.VehicleId, id, StringComparison.Ordinal));
+                _liveRoster.Remove(id);
+                _liveVehicleEnrich.Remove(id);
+                if (string.Equals(_latestSample?.VehicleId, id, StringComparison.Ordinal))
+                {
+                    _latestSample = _liveRoster.GetFocusLatest();
+                    var focus = _liveRoster.GetFocusLatest();
+                    _livePreviousSample = focus;
+                    _liveSessionOriginMs = focus?.Timestamp;
+                    _liveDistanceM = 0;
+                }
             }
         }
-
         _forcePlotRebuild = true;
         RefreshAllPlots(force: true);
         // Force gauges to "--" immediately; do not leave stale pre-zero numbers.
@@ -8256,6 +8338,9 @@ public partial class MainWindow : Window
         UpdateNetworkDisplay();
 
         RefreshAllPlots();
+
+        RecordAgainButton.IsEnabled = !_isOfflineMode && !_historyOfflineMode && HasLiveCapture;
+        if (_segmentClockActive) UpdateElapsedText();
 
         // Live Test Results: append a row when a run reaches its end condition.
         if (!(_isOfflineMode || _historyOfflineMode))
@@ -8717,57 +8802,60 @@ public partial class MainWindow : Window
             while (reader.TryRead(
                        out var sample))
             {
-                // Offline mode: drop live packets so they do not pollute VBO history.
-                if (_historyOfflineMode || _isOfflineMode)
-                {
-                    Interlocked.Increment(ref _sampleCount);
-                    continue;
-                }
-
-                var vehicleKey = _liveRoster.Upsert(sample);
-                RequestLiveDeviceChipsRefresh();
-                if (!_liveVehicleEnrich.TryGetValue(vehicleKey, out var enrich))
-                {
-                    enrich = new LiveVehicleEnrichState();
-                    _liveVehicleEnrich[vehicleKey] = enrich;
-                }
-
-                enrich.OriginMs ??= sample.Timestamp;
-                var distance = enrich.DistanceM;
-                sample = SampleEnricher.EnrichLive(
-                    sample,
-                    enrich.OriginMs.Value,
-                    ref distance,
-                    enrich.Previous);
-                enrich.DistanceM = distance;
-                enrich.Previous = sample;
-                _liveRoster.Upsert(sample);
-
-                var focusId = _liveRoster.FocusId;
-                var isFocus = focusId is null ||
-                    string.Equals(vehicleKey, focusId, StringComparison.Ordinal);
-
-                if (isFocus)
-                {
-                    // Keep legacy single-vehicle enrich mirrors for any remaining callers.
-                    _liveSessionOriginMs = enrich.OriginMs;
-                    _liveDistanceM = enrich.DistanceM;
-                    _livePreviousSample = enrich.Previous;
-                    _latestSample = sample;
-                }
-
-                if (!_historyOfflineMode)
-                    _sampleHistory.Add(sample);
-
-                // Right Start/Stop is a single stream and still writes only the focus vehicle.
-                if (isFocus)
-                    _recordingSession.TryWriteIfRecording(sample);
-
-                // Left Remote Rec also writes one local VBO per connected device.
-                _multiDeviceRecording.TryWrite(sample);
-
+                AcceptLiveSample(sample);
                 Interlocked.Increment(ref _sampleCount);
             }
+        }
+    }
+
+
+    private void AcceptLiveSample(VehicleSample sample)
+    {
+        lock (_liveSegmentGate)
+        {
+            if (_historyOfflineMode || _isOfflineMode) return;
+
+            var vehicleKey = _liveRoster.Upsert(sample);
+            RequestLiveDeviceChipsRefresh();
+            if (!_liveVehicleEnrich.TryGetValue(vehicleKey, out var enrich))
+            {
+                enrich = new LiveVehicleEnrichState();
+                _liveVehicleEnrich[vehicleKey] = enrich;
+            }
+
+            enrich.OriginMs ??= sample.Timestamp;
+            var distance = enrich.DistanceM;
+            sample = SampleEnricher.EnrichLive(
+                sample,
+                enrich.OriginMs.Value,
+                ref distance,
+                enrich.Previous);
+            enrich.DistanceM = distance;
+            enrich.Previous = sample;
+            _liveRoster.Upsert(sample);
+
+            var focusId = _liveRoster.FocusId;
+            var isFocus = focusId is null ||
+                string.Equals(vehicleKey, focusId, StringComparison.Ordinal);
+
+            if (isFocus)
+            {
+                // Keep legacy single-vehicle enrich mirrors for any remaining callers.
+                _liveSessionOriginMs = enrich.OriginMs;
+                _liveDistanceM = enrich.DistanceM;
+                _livePreviousSample = enrich.Previous;
+                _latestSample = sample;
+            }
+
+            _sampleHistory.Add(sample);
+            _currentCapture.Append(vehicleKey, sample);
+
+            // Right Start/Stop is a single stream and still writes only the focus vehicle.
+            if (isFocus)
+                _recordingSession.TryWriteIfRecording(sample);
+
+            // Left Remote Rec also writes one local VBO per connected device.
+            _multiDeviceRecording.TryWrite(sample);
         }
     }
 
@@ -8862,7 +8950,10 @@ public partial class MainWindow : Window
     {
         if (_allowClose) return;
         e.Cancel = true;
-        if (_closingInProgress) return;
+        if (_closingInProgress || _savingCapture) return;
+        var pending = _offlineFiles.Files.Count(f => f.IsUnsavedCapture);
+        if (_segmentClockActive && !_isOfflineMode && HasLiveCapture) pending++;
+        if (!ConfirmDiscardCaptures(pending)) return;
         foreach (var id in _offlineFiles.Files.Select(f => f.Id).ToList())
             if (!ConfirmLeaveKmlEdit(id)) return;
 
@@ -9086,7 +9177,7 @@ public partial class MainWindow : Window
         var snap = new SessionMemorySnapshot
         {
             IsOfflineMode = _isOfflineMode,
-            ActiveVboPath = _offlineFiles.Selected?.FilePath,
+            ActiveVboPath = _offlineFiles.Selected is { IsUnsavedCapture: false } selected ? selected.FilePath : null,
             LastVbtsPath = SessionMemoryStore.LastImportedVbtsPath,
             SelectedGateId = GateStore.Instance.SelectedId,
             AnalysisStartGateId = GateStore.Instance.AnalysisStartId,
@@ -9098,6 +9189,7 @@ public partial class MainWindow : Window
         // Offline overlays: VBO and KML/KMZ paths share VboFiles for backward-compatible JSON.
         foreach (var f in _offlineFiles.Files)
         {
+            if (f.IsUnsavedCapture) continue;
             snap.VboFiles.Add(f.FilePath);
             snap.FileColors[f.FilePath] = f.ColorHex;
             snap.FileVisibility[f.FilePath] = f.IsVisible;
@@ -9243,6 +9335,7 @@ public partial class MainWindow : Window
         {
             XAxisChannelId = XAxisSelector.SelectedValue as string,
             XAutoScale = XAxisAutoScaleCheckBox.IsChecked == true,
+            FollowLastMinute = FollowMinuteCheckBox.IsChecked == true,
             SinglePlotFillsViewport = _singlePlotFillsViewport && _plots.Count <= 1
         };
 
@@ -9323,7 +9416,9 @@ public partial class MainWindow : Window
             catch { /* channel may not exist yet */ }
         }
 
-        XAxisAutoScaleCheckBox.IsChecked = curves.XAutoScale;
+        FollowMinuteCheckBox.IsChecked = curves.FollowLastMinute && CanFollowLastMinute;
+        XAxisAutoScaleCheckBox.IsChecked = FollowMinuteCheckBox.IsChecked != true &&
+            (curves.XAutoScale || curves.FollowLastMinute);
 
         RefreshPlotContainer();
         RefreshAllPlots(force: true);

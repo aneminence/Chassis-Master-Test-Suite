@@ -106,6 +106,8 @@ public sealed class CurvesSettingsDto
 
     public bool XAutoScale { get; set; } = true;
 
+    public bool FollowLastMinute { get; set; }
+
     /// <summary>When true and only one plot, keep height synced to curves viewport.</summary>
     public bool SinglePlotFillsViewport { get; set; } = true;
 

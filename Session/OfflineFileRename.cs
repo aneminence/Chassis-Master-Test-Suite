@@ -91,7 +91,7 @@ public static class OfflineFileRename
         if (!TryNormalizeFileName(requested, PreferredExtension(entry), out var fileName))
             return new(OfflineFileRenameStatus.InvalidName, previousName, previousPath, previousPath);
 
-        if (string.IsNullOrWhiteSpace(entry.FilePath))
+        if (entry.IsUnsavedCapture || string.IsNullOrWhiteSpace(entry.FilePath))
         {
             if (files.Files.Any(f => f.Id != id &&
                     string.Equals(f.DisplayName, fileName, StringComparison.OrdinalIgnoreCase)))

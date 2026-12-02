@@ -36,6 +36,7 @@ public sealed class VboReader
         new(StringComparer.OrdinalIgnoreCase);
 
     private bool _columnIndexBuilt;
+    private DateTimeOffset? _captureOrigin;
 
     public VboReader(string filePath)
     {
@@ -126,6 +127,13 @@ public sealed class VboReader
                 // 否则解析数据行时取不到任何列。
                 if (section == "data")
                 {
+                    if (_captureOrigin.HasValue)
+                    {
+                        // Cached-run exports escape arbitrary channel IDs into legal VBO column tokens.
+                        for (int i = 0; i < Columns.Count; i++)
+                            Columns[i] = Uri.UnescapeDataString(Columns[i]);
+                        TreatTimestampsAsTimeOfDay = false;
+                    }
                     BuildColumnIndex();
                 }
 
@@ -144,6 +152,10 @@ public sealed class VboReader
             {
                 case "comments":
                     Comments.Add(trimmed);
+                    if (trimmed.StartsWith(VboRecorder.CaptureOriginPrefix, StringComparison.Ordinal) &&
+                        DateTimeOffset.TryParseExact(trimmed[VboRecorder.CaptureOriginPrefix.Length..], "O",
+                            CultureInfo.InvariantCulture, DateTimeStyles.None, out var origin))
+                        _captureOrigin = origin;
 
                     if (trimmed.StartsWith(
                             "Log Rate",
@@ -186,6 +198,7 @@ public sealed class VboReader
             }
         }
 
+        if (_captureOrigin.HasValue) return samples;
         var sanitized = VboTimestampSanitizer.DropIsolatedOutliers(samples);
         if (!ReferenceEquals(sanitized, samples))
         {
@@ -289,7 +302,7 @@ public sealed class VboReader
         // the ordinary Racelogic columns/units even though their comments still
         // contain "GSpot_G4". Only select the shifted layout when the row itself
         // has its distinctive deg*1e7 longitude + elapsed-ms velocity values.
-        var usesShiftedGSpotLayout = LooksLikeGSpotLayout(
+        var usesShiftedGSpotLayout = !_captureOrigin.HasValue && LooksLikeGSpotLayout(
             Raw("sats"), Raw("velocity"), rawLong);
         DecodeLatLong(rawLat, rawLong, usesShiftedGSpotLayout, out var latitude, out var longitude);
 
@@ -323,6 +336,14 @@ public sealed class VboReader
             speed = Raw("velocity");
             heading = Raw("heading");
             timestampMs = ParseTimeColumn(timeValue);
+            if (_captureOrigin is { } origin)
+            {
+                if (!TryColumn("Elapsed_time", tokens, out var elapsed)) return null;
+                var ms = origin.ToUnixTimeMilliseconds() + Math.Round(elapsed * 1000);
+                if (!double.IsFinite(ms) || ms < DateTimeOffset.MinValue.ToUnixTimeMilliseconds() ||
+                    ms > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()) return null;
+                timestampMs = (long)ms;
+            }
             altitude = Raw("height");
         }
 

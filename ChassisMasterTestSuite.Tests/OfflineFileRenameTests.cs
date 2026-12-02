@@ -1,4 +1,3 @@
-using Chassis_Master_Test_Suite.Core;
 using Chassis_Master_Test_Suite.Session;
 
 namespace ChassisMasterTestSuite.Tests;
@@ -33,30 +32,36 @@ public class OfflineFileRenameTests
     }
 
     [Fact]
-    public void EmptyPathRename_ChangesDisplayNameOnly()
+    public void UnsavedRename_ChangesDisplayNameOnly()
     {
         var files = new OfflineFileSet();
-        var entry = files.Add("", Array.Empty<VehicleSample>(), Array.Empty<string>(), "Run 1");
+        var entry = files.Add("", Array.Empty<Chassis_Master_Test_Suite.Core.VehicleSample>(), Array.Empty<string>(), "Run 1");
+        entry.CaptureMetadata = new SessionMetadata();
+        var created = Directory.GetFiles(Path.GetTempPath(), "Run 1.vbo");
 
         var result = OfflineFileRename.Apply(files, entry.Id, "Warm-up");
         Assert.Equal(OfflineFileRenameStatus.Success, result.Status);
         Assert.Equal("Warm-up.vbo", entry.DisplayName);
         Assert.Equal("", entry.FilePath);
+        Assert.True(entry.IsUnsavedCapture);
+        Assert.Equal(created, Directory.GetFiles(Path.GetTempPath(), "Run 1.vbo"));
         Assert.False(File.Exists(Path.Combine(Path.GetTempPath(), "Warm-up.vbo")));
     }
 
     [Fact]
-    public void EmptyPathRename_ConflictKeepsOriginalName()
+    public void UnsavedRename_ConflictKeepsOriginalName()
     {
         var files = new OfflineFileSet();
-        var first = files.Add("", Array.Empty<VehicleSample>(), Array.Empty<string>(), "Run 1");
-        var second = files.Add("", Array.Empty<VehicleSample>(), Array.Empty<string>(), "Run 2");
+        var first = files.Add("", Array.Empty<Chassis_Master_Test_Suite.Core.VehicleSample>(), Array.Empty<string>(), "Run 1");
+        first.CaptureMetadata = new SessionMetadata();
+        var second = files.Add("", Array.Empty<Chassis_Master_Test_Suite.Core.VehicleSample>(), Array.Empty<string>(), "Run 2");
+        second.CaptureMetadata = new SessionMetadata();
         files.TrySetDisplayName(first.Id, "Warm-up.vbo");
 
         var result = OfflineFileRename.Apply(files, second.Id, "Warm-up");
         Assert.Equal(OfflineFileRenameStatus.Conflict, result.Status);
         Assert.Equal("Run 2", second.DisplayName);
-        Assert.Equal("", second.FilePath);
+        Assert.True(second.IsUnsavedCapture);
     }
 
     [Fact]
@@ -69,13 +74,14 @@ public class OfflineFileRenameTests
             var destination = Path.Combine(dir.FullName, "new lap.vbo");
             File.WriteAllText(source, "vbo");
             var files = new OfflineFileSet();
-            var entry = files.Add(source, Array.Empty<VehicleSample>(), Array.Empty<string>());
+            var entry = files.Add(source, Array.Empty<Chassis_Master_Test_Suite.Core.VehicleSample>(), Array.Empty<string>());
             Assert.Equal("old.vbo", entry.DisplayName);
 
             var result = OfflineFileRename.Apply(files, entry.Id, "new lap");
             Assert.Equal(OfflineFileRenameStatus.Success, result.Status);
             Assert.Equal(destination, entry.FilePath);
             Assert.Equal("new lap.vbo", entry.DisplayName);
+            Assert.False(entry.IsUnsavedCapture);
             Assert.False(File.Exists(source));
             Assert.Equal("vbo", File.ReadAllText(destination));
         }
@@ -93,7 +99,7 @@ public class OfflineFileRenameTests
             File.WriteAllText(source, "keep-me");
             File.WriteAllText(existing, "other");
             var files = new OfflineFileSet();
-            var entry = files.Add(source, Array.Empty<VehicleSample>(), Array.Empty<string>());
+            var entry = files.Add(source, Array.Empty<Chassis_Master_Test_Suite.Core.VehicleSample>(), Array.Empty<string>());
 
             var result = OfflineFileRename.Apply(files, entry.Id, "taken.vbo");
             Assert.Equal(OfflineFileRenameStatus.Conflict, result.Status);
@@ -114,7 +120,7 @@ public class OfflineFileRenameTests
             var source = Path.Combine(dir.FullName, "old.vbo");
             File.WriteAllText(source, "keep-me");
             var files = new OfflineFileSet();
-            var entry = files.Add(source, Array.Empty<VehicleSample>(), Array.Empty<string>());
+            var entry = files.Add(source, Array.Empty<Chassis_Master_Test_Suite.Core.VehicleSample>(), Array.Empty<string>());
             var result = OfflineFileRename.Apply(files, entry.Id, "bad:name");
             Assert.Equal(OfflineFileRenameStatus.InvalidName, result.Status);
             Assert.Equal("old.vbo", entry.DisplayName);
