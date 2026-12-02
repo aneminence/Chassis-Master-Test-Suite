@@ -892,7 +892,7 @@ public partial class MainWindow : Window
             visibility.Click += OfflineFileVisibilityButton_Click;
             row.Children.Add(visibility);
 
-            row.Children.Add(new TextBlock
+            var name = new TextBlock
             {
                 Text = file.IsUnsavedCapture ? Loc.T("Capture.Pending", file.DisplayName)
                     : file.DisplayName + (isDirty ? " *" : ""),
@@ -904,8 +904,19 @@ public partial class MainWindow : Window
                 Margin = new Thickness(0, 0, 6, 0),
                 MaxWidth = 140,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                IsHitTestVisible = false
-            });
+                IsHitTestVisible = true,
+                Cursor = Cursors.IBeam,
+                ToolTip = Loc.T("Curves.RenameFileTip")
+            };
+            var renameTarget = file;
+            name.MouseLeftButtonDown += (_, ev) =>
+            {
+                if (ev.ClickCount != 2)
+                    return;
+                ev.Handled = true;
+                BeginOfflineFileRename(chip, renameTarget);
+            };
+            row.Children.Add(name);
 
             if (file.IsUnsavedCapture)
             {
@@ -1288,6 +1299,118 @@ public partial class MainWindow : Window
             box.Focus();
             box.SelectAll();
         };
+    }
+
+    private void BeginOfflineFileRename(Border chip, OfflineFileEntry file)
+    {
+        if (chip.Child is not StackPanel row)
+            return;
+
+        var index = -1;
+        for (var i = 0; i < row.Children.Count; i++)
+        {
+            if (row.Children[i] is TextBlock)
+            {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0 || row.Children[index] is TextBox)
+            return;
+
+        var committed = false;
+        TextBox? box = null;
+        void Commit(bool accept)
+        {
+            if (committed)
+                return;
+            committed = true;
+            if (accept && box is not null)
+                CommitOfflineFileRename(file, box.Text);
+            else
+                RebuildOfflineFileChips();
+        }
+
+        box = new TextBox
+        {
+            Text = file.DisplayName,
+            FontSize = 11,
+            MinWidth = 80,
+            MaxWidth = 180,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+            Padding = new Thickness(2, 0, 2, 0),
+            Background = ThemeBrushes.Brush("ComboItemSelectedBackground"),
+            Foreground = (Brush)FindResource("TextPrimary"),
+            CaretBrush = (Brush)FindResource("TextPrimary"),
+            BorderThickness = new Thickness(1),
+            BorderBrush = ThemeBrushes.Brush("AccentBrush"),
+            ToolTip = Loc.T("Curves.RenameFileTip")
+        };
+        box.KeyDown += (_, ev) =>
+        {
+            if (ev.Key == Key.Enter)
+            {
+                Commit(true);
+                ev.Handled = true;
+            }
+            else if (ev.Key == Key.Escape)
+            {
+                Commit(false);
+                ev.Handled = true;
+            }
+        };
+        box.LostKeyboardFocus += (_, _) => Commit(true);
+        row.Children.RemoveAt(index);
+        row.Children.Insert(index, box);
+        box.Loaded += (_, _) =>
+        {
+            box.Focus();
+            box.SelectAll();
+        };
+    }
+
+    private void CommitOfflineFileRename(OfflineFileEntry file, string requested)
+    {
+        var result = OfflineFileRename.Apply(_offlineFiles, file.Id, requested);
+        if (result.Status == OfflineFileRenameStatus.Success &&
+            !string.IsNullOrWhiteSpace(result.PreviousFilePath) &&
+            !string.IsNullOrWhiteSpace(result.FilePath) &&
+            !file.IsUnsavedCapture)
+        {
+            RetargetFileMemory(result.PreviousFilePath, result.FilePath);
+        }
+
+        RebuildOfflineFileChips();
+        if (result.Status == OfflineFileRenameStatus.Success)
+        {
+            RefreshAllPlots(force: true);
+            UpdateOfflineFileStatusLabels();
+            UpdateNumericDisplay();
+            SaveSessionMemory();
+            return;
+        }
+
+        if (result.Status is OfflineFileRenameStatus.Unchanged)
+            return;
+
+        var message = result.Status switch
+        {
+            OfflineFileRenameStatus.InvalidName => Loc.T("Curves.RenameInvalid"),
+            OfflineFileRenameStatus.Conflict => Loc.T("Curves.RenameConflict", result.ErrorDetail ?? requested),
+            _ => Loc.T("Curves.RenameFailed", result.ErrorDetail ?? "")
+        };
+        MessageBox.Show(this, message, Loc.T("Curves.Files"), MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    private void RetargetFileMemory(string previousPath, string newPath)
+    {
+        if (string.Equals(previousPath, newPath, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (_fileVisibilityMemory.Remove(previousPath, out var visible))
+            _fileVisibilityMemory[newPath] = visible;
+        if (_fileColorMemory.Remove(previousPath, out var color))
+            _fileColorMemory[newPath] = color;
     }
 
     private void LiveDeviceVisibilityButton_Click(object sender, RoutedEventArgs e)

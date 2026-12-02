@@ -85,13 +85,13 @@ public partial class MainWindow
         if (_savingCapture || sender is not Button { Tag: Guid id }) return;
         var entry = _offlineFiles.Files.FirstOrDefault(f => f.Id == id && f.IsUnsavedCapture);
         if (entry is null) return;
-        var stamp = DateTimeOffset.FromUnixTimeMilliseconds(entry.Samples[0].Timestamp).ToLocalTime();
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
             Title = Loc.T("Capture.Save"),
             Filter = "VBO (*.vbo)|*.vbo",
             DefaultExt = ".vbo",
-            FileName = $"CMTS_{stamp:yyyyMMdd_HHmmss}_{MultiDeviceRecordingSession.SanitizeFileToken(entry.DisplayName)}.vbo"
+            FileName = OfflineFileRename.SuggestedSaveFileName(entry.DisplayName)
+                ?? $"{MultiDeviceRecordingSession.SanitizeFileToken(entry.DisplayName)}.vbo"
         };
         if (dialog.ShowDialog(this) != true) return;
         if (_offlineFiles.Files.Any(f => string.Equals(f.FilePath, dialog.FileName, StringComparison.OrdinalIgnoreCase)))

@@ -182,6 +182,15 @@ public sealed class OfflineFileSet
         return true;
     }
 
+    public bool TrySetDisplayName(Guid id, string displayName)
+    {
+        var entry = _files.FirstOrDefault(f => f.Id == id);
+        if (entry is null || string.IsNullOrWhiteSpace(displayName))
+            return false;
+        entry.DisplayName = displayName.Trim();
+        return true;
+    }
+
     public bool UpdateIdentity(Guid id, string filePath, string? displayName = null)
     {
         var entry = _files.FirstOrDefault(f => f.Id == id);
