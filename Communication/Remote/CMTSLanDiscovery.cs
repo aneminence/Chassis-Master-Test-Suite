@@ -1,4 +1,7 @@
-﻿using System.Net.NetworkInformation;
+﻿using System.Buffers.Binary;
+using System.Net;
+using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
@@ -13,44 +16,132 @@ public sealed record CMTSDiscoveredDevice(string DeviceId, string Label, string 
 
 public static class CMTSLanDiscovery
 {
-    public static async Task<IReadOnlyList<CMTSDiscoveredDevice>> SearchAsync(IEnumerable<string>? knownHosts, CancellationToken ct)
+    public static async Task<IReadOnlyList<CMTSDiscoveredDevice>> SearchAsync(
+        IEnumerable<string>? knownHosts, CancellationToken ct, bool includeSubnetFallback = false)
     {
+        var interfaces = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(nic => nic.OperationalStatus == OperationalStatus.Up && nic.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .ToArray();
         var hosts = new HashSet<string>(knownHosts ?? []);
-        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
-        {
-            if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+        foreach (var nic in interfaces)
             foreach (var gateway in nic.GetIPProperties().GatewayAddresses)
-                if (gateway.Address.AddressFamily == AddressFamily.InterNetwork && !gateway.Address.Equals(System.Net.IPAddress.Any))
+                if (gateway.Address.AddressFamily == AddressFamily.InterNetwork && !gateway.Address.Equals(IPAddress.Any))
                     hosts.Add(gateway.Address.ToString());
+
+        var knownEndpoints = hosts.Where(h => !string.IsNullOrWhiteSpace(h)).Take(32).Select(DefaultEndpoint);
+        var advertised = await CMTSMdnsDiscovery.DiscoverAsync(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
+        var preferred = knownEndpoints.Concat(advertised).Distinct().Take(64).ToArray();
+        return await SearchCandidatesAsync(preferred,
+            includeSubnetFallback ? GetActiveSubnetEndpoints : null, ct).ConfigureAwait(false);
+    }
+
+    internal static async Task<IReadOnlyList<CMTSDiscoveredDevice>> SearchCandidatesAsync(
+        IReadOnlyList<(string Host, int Port, string Path)> preferred,
+        Func<IEnumerable<(string Host, int Port, string Path)>>? getSubnetEndpoints, CancellationToken ct)
+    {
+        var devices = await ProbeCandidatesAsync(preferred, subnetProbe: false, ct).ConfigureAwait(false);
+        if (devices.Length > 0 || getSubnetEndpoints is null)
+            return devices;
+
+        return await ProbeCandidatesAsync(getSubnetEndpoints().Except(preferred), subnetProbe: true, ct).ConfigureAwait(false);
+    }
+
+    private static (string Host, int Port, string Path) DefaultEndpoint(string host) =>
+        (host, CMTSRemoteConnectionUri.DefaultPort, CMTSRemoteConnectionUri.DefaultPath);
+
+    private static IEnumerable<(string Host, int Port, string Path)> GetActiveSubnetEndpoints()
+    {
+        // Prefer the current Wi-Fi subnet with an on-link gateway.
+        var lanAdapters = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(nic => nic.OperationalStatus == OperationalStatus.Up)
+            .Where(nic => nic.NetworkInterfaceType is NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.Ethernet
+                or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetT or NetworkInterfaceType.FastEthernetFx)
+            .OrderByDescending(nic => nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211);
+
+        foreach (var nic in lanAdapters)
+        {
+            var properties = nic.GetIPProperties();
+            var gateways = properties.GatewayAddresses.Select(gateway => gateway.Address).ToHashSet();
+            foreach (var local in properties.UnicastAddresses)
+            {
+                var peers = GetPrivateSubnetPeers(local.Address, local.PrefixLength);
+                if (peers.Any(gateways.Contains))
+                    return peers.Select(peer => DefaultEndpoint(peer.ToString()));
+            }
         }
-        var candidates = hosts.Where(h => !string.IsNullOrWhiteSpace(h)).Take(32).Select(h => (Host: h, Port: 8787, Path: "/cmts/v1")).ToList();
-        candidates.AddRange(await CMTSMdnsDiscovery.DiscoverAsync(TimeSpan.FromSeconds(3), ct));
+
+        return [];
+    }
+
+    internal static IReadOnlyList<IPAddress> GetPrivateSubnetPeers(IPAddress address, int prefixLength)
+    {
+        // Home routers and mobile hotspots commonly fit this limit of at most 253 peers.
+        if (address.AddressFamily != AddressFamily.InterNetwork || prefixLength is < 24 or > 30)
+            return [];
+
+        var bytes = address.GetAddressBytes();
+        var isPrivate = bytes[0] == 10 || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
+            || (bytes[0] == 192 && bytes[1] == 168);
+        if (!isPrivate)
+            return [];
+
+        var local = BinaryPrimitives.ReadUInt32BigEndian(bytes);
+        var mask = uint.MaxValue << (32 - prefixLength);
+        var network = local & mask;
+        var broadcast = network | ~mask;
+        if (local == network || local == broadcast)
+            return [];
+
+        var peers = new List<IPAddress>();
+        for (var peer = network + 1; peer < broadcast; peer++)
+        {
+            if (peer == local)
+                continue;
+            BinaryPrimitives.WriteUInt32BigEndian(bytes, peer);
+            peers.Add(new IPAddress(bytes));
+        }
+        return peers;
+    }
+
+    private static async Task<CMTSDiscoveredDevice[]> ProbeCandidatesAsync(
+        IEnumerable<(string Host, int Port, string Path)> candidates, bool subnetProbe, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(6));
-        using var limit = new SemaphoreSlim(4);
-        var results = await Task.WhenAll(candidates.Distinct().Take(64).Select(async candidate =>
+        deadline.CancelAfter(TimeSpan.FromSeconds(subnetProbe ? 8 : 6));
+        using var limit = new SemaphoreSlim(subnetProbe ? 32 : 4);
+        using var direct = subnetProbe
+            ? new HttpMessageInvoker(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+            : null;
+        var results = await Task.WhenAll(candidates.Select(async candidate =>
         {
             var entered = false;
             try
             {
-                await limit.WaitAsync(deadline.Token);
+                await limit.WaitAsync(deadline.Token).ConfigureAwait(false);
                 entered = true;
-                return await ProbeAsync(candidate.Host, candidate.Port, candidate.Path, deadline.Token);
+                return await ProbeAsync(candidate.Host, candidate.Port, candidate.Path, direct, deadline.Token)
+                    .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
             finally { if (entered) limit.Release(); }
-        }));
+        })).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
         return results.OfType<CMTSDiscoveredDevice>().DistinctBy(d => d.DeviceId).ToArray();
     }
 
-    public static async Task<CMTSDiscoveredDevice?> ProbeAsync(string host, int port, string path, CancellationToken ct)
+    public static Task<CMTSDiscoveredDevice?> ProbeAsync(string host, int port, string path, CancellationToken ct) =>
+        ProbeAsync(host, port, path, direct: null, ct);
+
+    private static async Task<CMTSDiscoveredDevice?> ProbeAsync(
+        string host, int port, string path, HttpMessageInvoker? direct, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        timeout.CancelAfter(TimeSpan.FromMilliseconds(direct is null ? 3000 : 900));
         using var ws = new ClientWebSocket();
         try
         {
-            await ws.ConnectAsync(new UriBuilder("ws", host, port, path).Uri, timeout.Token);
+            await ws.ConnectAsync(new UriBuilder("ws", host, port, path).Uri, direct, timeout.Token);
             var id = Guid.NewGuid().ToString("N");
             var request = JsonSerializer.SerializeToUtf8Bytes(new { v = 1, type = "device.discover", id, payload = new { } });
             await ws.SendAsync(request.AsMemory(), WebSocketMessageType.Text, true, timeout.Token);
