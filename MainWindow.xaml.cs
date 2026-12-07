@@ -7841,7 +7841,8 @@ public partial class MainWindow : Window
             discoveryStatus.Text = "正在搜索…";
             try
             {
-                var found = await CMTSLanDiscovery.SearchAsync(history.Select(h => h.Host ?? "").Append(hostDefault), discoveryCts.Token);
+                var found = await CMTSLanDiscovery.SearchAsync(
+                    history.Select(h => h.Host ?? "").Append(hostDefault), discoveryCts.Token, includeSubnetFallback: true);
                 devices.ItemsSource = found.OrderByDescending(d => history.Any(h => h.DeviceId == d.DeviceId)).ToArray();
                 discoveryStatus.Text = found.Count == 0 ? "未发现设备；可输入 IP 与 token 手动连接。" : $"发现 {found.Count} 台设备；可按住 Ctrl 多选后点击连接。";
             }
