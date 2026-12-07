@@ -302,8 +302,8 @@ public sealed class VboReader
         // the ordinary Racelogic columns/units even though their comments still
         // contain "GSpot_G4". Only select the shifted layout when the row itself
         // has its distinctive deg*1e7 longitude + elapsed-ms velocity values.
-        var usesShiftedGSpotLayout = !_captureOrigin.HasValue && LooksLikeGSpotLayout(
-            Raw("sats"), Raw("velocity"), rawLong);
+        // A non-finite dropout row is not evidence of shifted GSpot columns.
+        var usesShiftedGSpotLayout = !_captureOrigin.HasValue && LooksLikeGSpotLayout(Raw("velocity"), rawLong);
         DecodeLatLong(rawLat, rawLong, usesShiftedGSpotLayout, out var latitude, out var longitude);
 
         double speed;
@@ -423,22 +423,9 @@ public sealed class VboReader
     /// Heuristic when comments omit GSpot/iCell: velocity column holds elapsed ms
     /// (often > 1000) and longitude is deg*1e7 magnitude, not arc-minutes.
     /// </summary>
-    private static bool LooksLikeGSpotLayout(
-        double rawSatsOrSpeed,
-        double rawVelocityOrElapsedMs,
-        double rawLong)
-    {
-        // Racelogic velocity is km/h; GSpot's "velocity" column is elapsed ms.
-        if (rawVelocityOrElapsedMs <= 500)
-            return false;
-
-        // Longitude in arc-minutes cannot exceed ~10800 for valid WGS84.
-        if (Math.Abs(rawLong) <= 180.0 * 60.0)
-            return false;
-
-        _ = rawSatsOrSpeed;
-        return true;
-    }
+    private static bool LooksLikeGSpotLayout(double rawVelocityOrElapsedMs, double rawLong) =>
+        double.IsFinite(rawVelocityOrElapsedMs) && double.IsFinite(rawLong) &&
+        rawVelocityOrElapsedMs > 500 && Math.Abs(rawLong) > 180.0 * 60.0;
 
     /// <summary>
     /// GSpot height column is typically centimetres; values already in metres

@@ -144,6 +144,89 @@ public class GSpotVboReaderTests
     }
 
     [Fact]
+    public void Racelogic_WithDropoutNaNRow_StaysTimeOfDay_AndKeepsFileDate()
+    {
+        var path = Path.Combine(
+            Path.GetTempPath(),
+            "cmts-vbo-nan-dropout-" + Guid.NewGuid().ToString("N") + ".vbo");
+
+        try
+        {
+            // Real CMTS export shape: HHMMSS time column, arc-minute lat/long,
+            // and an all-"NaN" dropout row in the middle. The dropout row must
+            // not flip the whole file to the GSpot layout (that dropped the
+            // "File created on" date and left 1970 timestamps beside real ones,
+            // which made the multi-file Time overlay fall back to elapsed mode).
+            File.WriteAllText(path, """
+                File created on 02/01/2025 @ 12:00
+
+                [comments]
+                Channel set : 11 (2 time + 9 data)
+
+                [column names]
+                time Elapsed_time velocity Longacc Latacc Yaw_Rate heading lat long height Z_Accel
+
+                [data]
+                040000.000 0.0000 0.010 -0.2 0.1 0.0 90.0 1800.0000 -7200.0000 2.0 1.0
+                040000.064 0.0640 NaN NaN NaN NaN NaN NaN NaN NaN NaN
+                040000.074 0.0740 0.020 -0.1 0.1 0.0 90.0 1800.0001 -7200.0001 2.0 1.0
+                """);
+
+            var reader = new VboReader(path);
+            var rows = reader.ReadAll();
+
+            Assert.True(reader.TreatTimestampsAsTimeOfDay,
+                "a NaN dropout row must not switch the file to GSpot elapsed-ms timestamps");
+            Assert.Equal(new DateTime(2025, 1, 2, 12, 0, 0), reader.FileCreatedLocal);
+            Assert.Equal(3, rows.Count);
+            Assert.Equal(new long[] { 14_400_000, 14_400_064, 14_400_074 },
+                rows.Select(row => row.Timestamp));
+            Assert.Equal(120.0, rows[0].Longitude, precision: 6);
+
+            var loaded = OfflineTrackLoader.Load(path).Tracks.Single();
+            Assert.All(loaded.Samples, sample =>
+                Assert.True(sample.Timestamp > new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero)
+                    .ToUnixTimeMilliseconds(), "imported samples must carry the file's calendar date"));
+            var loadedSpan = loaded.Samples[^1].Timestamp - loaded.Samples[0].Timestamp;
+            Assert.Equal(74, loadedSpan);
+        }
+        finally
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void GSpot_WithEarlyElapsedRow_StillDecodesLaterShiftedRows()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "cmts-gspot-early-" + Guid.NewGuid().ToString("N") + ".vbo");
+        try
+        {
+            File.WriteAllText(path, """
+                [column names]
+                sats time lat long velocity heading height
+
+                [data]
+                0.5 270.0 320.0 1200000000 100 0 0
+                25.0 180.0 320.1 1200001000 650 0 100
+                """);
+
+            var reader = new VboReader(path);
+            var samples = reader.ReadAll();
+
+            Assert.Equal(2, samples.Count);
+            Assert.False(reader.TreatTimestampsAsTimeOfDay);
+            Assert.Equal(650, samples[1].Timestamp);
+            Assert.Equal(25.0, samples[1].SpeedKph, precision: 3);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void GSpot_WithStandardRacelogicColumns_DoesNotUseShiftedMapping()
     {
         var path = Path.Combine(
