@@ -1,5 +1,11 @@
 # CMTS AI 开发规范
 
+## CMTS 多 Agent 协作
+
+在已配置 SharedContext 的 CMTS 工作区中，按工作区入口从当前检出运行 `brief.py`，读取项目状态、共享任务和通知，再按任务 ID 核对最近检查点。启动钩子已提供本轮摘要时可以直接使用。协作流程见共享目录中的 `WORKFLOW.md`。
+
+开发中按独立任务写检查点，交付前记录实际测试、遗留问题和下一步。保留本仓原有技术文档、验证和交接要求。共享任务或消息不授予额外目录权限、发布权限或业务 Git 操作权限。
+
 面向 Grok Bot 与任意能读仓库文件的 Agent。  
 本仓库**没有** ECC 插件 / Hooks / 全局安装；规矩写在本文件与 `.ai-workflows/` 里。Agent 须 **主动 Read** 相关文件后再动手。
 
@@ -15,6 +21,8 @@
 
 **硬件与架构**：样机外壳 / 加工工艺见 `docs/hardware/`（入口 `enclosure-prototype.md`）；整体产品与技术架构见 `docs/architecture/`（入口 `product-architecture.md`）。硬件相关开发前须 Read；未确认项不得擅自补全为定值。
 
+**项目状态与交接（跨 Agent 持久化）**。已有本地记录的检出在根目录 `PROJECT_STATE.md` 维护当前状态，并在 `docs/agent/` 维护变更记录、架构、交接和已知问题。新交接应引用并保留仍有效的旧资料。以实际代码、测试和项目记录核实当前状态。
+
 ```
 .ai-workflows/
   custom/              ← CMTS 自制短清单（日常优先）
@@ -28,7 +36,7 @@
 
 ## 开工五步（每次新任务）
 
-1. **Read** 本文件（`AGENTS.md`）与 `.ai-workflows/README.md`。
+1. **Read** 本文件（`AGENTS.md`）与 `.ai-workflows/README.md`。有本地 `PROJECT_STATE.md` 和 `docs/agent/HANDOFF.md` 时读取这些记录，按需再查架构和已知问题。然后检查当前 Git 分支、工作区修改和最近提交，并以实际代码与测试为准；文档与代码不一致时先核实代码并报告差异。
 2. **看清任务范围**：只做用户点名的事；无关功能先问再动。若属新功能/跨模块，先确认是否已按 `.ai-workflows/product-management/process.md` 评估（小 Bug 可豁免 PRD）。
 3. **按需打开技能**：写测试 → `custom/csharp-testing`；收工验证 → `custom/verification-loop`；审查 → `custom/code-review`；架构/安全再读 `agents/` 或 `skills/`。
 4. **在正确分支上改**：从最新 `main` 拉功能分支；PowerShell **禁止**用 `&&` 串命令。
@@ -46,7 +54,8 @@
 1. **编译与测试**：严格按 `.ai-workflows/custom/verification-loop/SKILL.md`。  
    - 跑过的写结果；**没跑的不要声称通过**。
 2. **审查**：按 `.ai-workflows/custom/code-review/SKILL.md`；需要时再读 `agents/code-reviewer.md` / `skills/security-review/`。
-3. **汇报**：修改文件、测试结果、剩余风险、未做事项；需用户确认的决策单独列出。
+3. **汇报**：修改文件、测试结果、剩余风险、未做事项；需用户确认的决策单独列出。已有本地项目记录时，独立功能、Bug 修复或重要重构完成后按「项目文档维护」更新 `docs/agent/CHANGELOG.md`、`PROJECT_STATE.md`、`docs/agent/HANDOFF.md`（架构/问题有变化时同步 `ARCHITECTURE.md` / `KNOWN_ISSUES.md`），并在最终回复中说明文档是否成功更新。未运行的检查不得写成已通过。
+4. **不得因为更新文档而擅自提交、合并或推送**，除非用户已明确授权。
 
 ## 硬性约束
 
@@ -65,6 +74,43 @@
 - GSpot：实时 WS 与设备 `.vbo` 列含义可能不同于 Racelogic；改解析前先看测试与 `custom/cmts-gnss-imu.md`（占位）。
 - 机器：在用户 PC（如 P16）改代码；命令分条执行。
 
+
+## 项目文档维护
+
+在维护本地项目记录的检出中使用以下文件。工作流、产品和架构资料继续使用各自原有目录。
+
+| 文件 | 作用 |
+|------|------|
+| `AGENTS.md` | Agent 工作制度（本文件） |
+| `PROJECT_STATE.md` | 当前有效状态，不累积流水账 |
+| `docs/agent/CHANGELOG.md` | 功能与重要修改，时间倒序，不得删除已有有效记录 |
+| `docs/agent/ARCHITECTURE.md` | 已核实的系统架构与技术决策；仅在实际架构变化时更新 |
+| `docs/agent/HANDOFF.md` | 跨 Agent 交接；须区分「已完成 / 部分完成 / 未完成 / 未经验证」 |
+| `docs/agent/KNOWN_ISSUES.md` | 已知问题与技术债；解决后更新状态，不直接抹除重要历史 |
+
+规则：
+
+- 文档用 Markdown、中文撰写，技术标识符保留原文；简洁、可检索，避免无意义长文。
+- 所有记录必须基于真实代码和实际验证结果，禁止虚构完成情况。
+- 共享文档发生冲突时，保留双方有效记录并合并，不得简单覆盖其他 Agent 的有效内容。
+- 无法写入文件、存在 Git 冲突、权限不足或工作区不可访问时，必须明确报告，不得假装已经同步成功。
+
+## 多 Agent 并行协作
+
+- 开始修改前检查其他 Agent 已记录的工作范围；不得擅自覆盖尚未提交或尚未完成的修改。
+- 对同一模块存在并行修改风险时，先报告冲突。不同 Agent 应尽量使用独立 Git 分支或 Git Worktree。
+- 未经授权不得执行 `git reset --hard`、`git clean`、强制推送等可能破坏他人工作的操作。
+- 重要跨平台接口修改必须记录数据结构、协议版本和兼容性影响。修改 Windows 与 Android 之间的通信接口时，必须明确另一端是否需要同步适配。协议 SSOT 为 `docs/remote-device-p0-win.md`。
+- 禁止把未验证、未提交或仅存在于其他工作区的变更描述为已经集成完成。
+
+## 任务结束时的交付格式
+
+按以下条目汇报（可压缩，但不得漏项）：任务；完成情况（已完成 / 部分完成 / 未完成）；主要修改；验证情况；遗留问题；文档同步；Git 状态；后续建议。
+
+交接文档应使新 Agent 在没有此前聊天记录时，仅通过项目文档和代码就能回答：当前实现到了什么程度、最近修改了什么、哪些已验证、哪些仍有问题、下一步应改哪些文件、有哪些接口或兼容性限制、以及当前是否存在尚未提交的修改。
+
 ## English (short)
 
-Read `AGENTS.md` + `.ai-workflows/README.md` first. Product scope/PRD: `.ai-workflows/product-management/` + `docs/product/` (does not override engineering QC). Hardware/architecture: `docs/hardware/enclosure-prototype.md`, `docs/architecture/product-architecture.md`. Read before hardware work; do not invent unsettled values. Prefer `custom/` for day-to-day CMTS work; official ECC copies under `skills/` `agents/` `rules/` are MIT supplements (`SOURCE.md`). Never claim tests passed if you did not run them. Version bumps: read `VERSIONING.md` first; do not invent versions. Do not touch unrelated features without confirmation. Do not install ECC into agent globals.
+Read `AGENTS.md` + `.ai-workflows/README.md` first. Read the checkout’s `PROJECT_STATE.md` and `docs/agent/` records when available. Preserve older applicable handoff entries. Do not commit or push merely to refresh docs unless the user authorized it. Product scope/PRD: `.ai-workflows/product-management/` + `docs/product/` (does not override engineering QC). Hardware/architecture: `docs/hardware/enclosure-prototype.md`, `docs/architecture/product-architecture.md`. Read before hardware work; do not invent unsettled values. Prefer `custom/` for day-to-day CMTS work; official ECC copies under `skills/` `agents/` `rules/` are MIT supplements (`SOURCE.md`). Never claim tests passed if you did not run them. Version bumps: read `VERSIONING.md` first; do not invent versions. Do not touch unrelated features without confirmation. Do not install ECC into agent globals.
+
+接入 CMTS 研发管理的工作区按协作入口读取管理规范，在开发前核对并认领当前任务。开发期间记录测试、依赖与交接，完成后提交人工验收。
