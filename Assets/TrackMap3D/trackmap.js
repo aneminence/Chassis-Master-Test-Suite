@@ -900,11 +900,15 @@
     if (!track || !track.points || !track.points.length) return;
     // Fit source coordinates, never all entities (which include other files and gates).
     // Hidden sources retain coordinates for Fit without creating or revealing entities.
+    const groundMode = trackUsesGroundHeights(track);
+    const flatGlobe = viewer.terrainProvider && viewer.terrainProvider instanceof Cesium.EllipsoidTerrainProvider;
     const degrees = track.points.flatMap((point, index) => {
-      const terrain = trackUsesGroundHeights(track)
+      // Coarse globe meshes can intersect the ellipsoid many kilometres below
+      // the surface during initial framing, before local terrain tiles arrive.
+      const terrain = groundMode && !flatGlobe
         ? viewer.scene.globe.getHeight(Cesium.Cartographic.fromDegrees(point[0], point[1])) : undefined;
-      const height = trackUsesGroundHeights(track)
-        ? (Number.isFinite(terrain) ? terrain : (track.hasAltitude ? point[2] : 0))
+      const height = groundMode
+        ? (Number.isFinite(terrain) && terrain >= -500 ? terrain : (!flatGlobe && track.hasAltitude ? point[2] : 0))
         : displayHeight(point, track, index);
       return [point[0], point[1], height];
     });

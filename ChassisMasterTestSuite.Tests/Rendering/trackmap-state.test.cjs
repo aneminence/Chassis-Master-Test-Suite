@@ -123,17 +123,20 @@ function extractFunction(name) {
   return result;
 }
 
-function fitScene(selectedTrackId) {
+function fitScene(selectedTrackId, { height = 0, flatGlobe = false } = {}) {
   return vm.runInNewContext(`(() => {
     let chaseVehicle = false, followVehicle = false;
     const sceneState = { selectedTrackId: ${selectedTrackId}, tracks: [
       { id: 3, points: [[1, 2, 0, 0], [2, 3, 0, 1]], isVisible: true },
-      { id: 7, points: [[110, 30, 0, 11], [111, 31, 0, 22]], isVisible: false }
+      { id: 7, points: [[110, 30, 42, 11], [111, 31, 43, 22]], isVisible: false, hasAltitude: true }
     ] };
     let flight;
-    const viewer = { scene: { globe: { getHeight() { return 0; } } },
+    const EllipsoidTerrainProvider = class {};
+    const viewer = { scene: { globe: { getHeight() { return ${height}; } } },
+      terrainProvider: ${flatGlobe} ? new EllipsoidTerrainProvider() : {},
       camera: { flyToBoundingSphere(sphere) { flight = sphere; } } };
     const Cesium = {
+      EllipsoidTerrainProvider,
       Cartographic: { fromDegrees(x, y) { return { x, y }; } },
       Cartesian3: { fromDegreesArrayHeights(points) { return points; } },
       BoundingSphere: { fromPoints(points) { return { points, radius: 1 }; } },
@@ -151,6 +154,13 @@ test("Fit bounds include only the selected hidden source without revealing it", 
   assert.deepEqual(state.flight.points, [110, 30, 0, 111, 31, 0]);
   assert.equal(state.sceneState.tracks[1].isVisible, false);
   assert.equal(state.flight.radius, 30);
+});
+
+test("ground Fit uses safe heights while terrain is loading", () => {
+  const terrain = JSON.parse(fitScene(7, { height: -8000 }));
+  assert.deepEqual(terrain.flight.points, [110, 30, 42, 111, 31, 43]);
+  const flatGlobe = JSON.parse(fitScene(7, { height: -8000, flatGlobe: true }));
+  assert.deepEqual(flatGlobe.flight.points, [110, 30, 0, 111, 31, 0]);
 });
 
 test("an unavailable selected file never falls back to fitting another file", () => {
