@@ -8,6 +8,12 @@
 
 ## 最近更新
 
+### 0.3.6 Preview（2026-12-08）
+
+0.3.5 之后合入 Files 芯片双击重命名、线上「重新记录」与离线保存未保存片段、在线时间曲线「跟踪最近 1 分钟」、实时仪表/曲线/轨迹显示响应性优化、实时 3D 小车滞后与跟随水平修复、无效地形高度下的初始取景修复、非广播局域网（如部分热点）的设备发现兜底，以及 VBO dropout 行保留 UTC 日期。版本号末位加一为 **0.3.6**，继续以预览版发布。
+
+[完整发布说明](docs/releases/v0.3.6.md) · [下载 0.3.6](https://github.com/aneminence/Chassis-Master-Test-Suite/releases/tag/v0.3.6)
+
 ### 0.3.5 Preview（2026-11-27）
 
 0.3.4 之后合入加减速切段对齐 VBOX、Test Results 重置与实时追加、成绩两位小数、导入 VBO 时间轴长横线修复，以及 Simulator 直连 DataBus。版本号为 **0.3.5**，继续以预览版发布。
@@ -174,7 +180,7 @@ Acquisition  →  Parsing  →  DataBus  →  Processing  →  Visualization  �
 
 ## 当前架构
 
-基于 Windows 0.3.5，包含 Simulator 直连 DataBus，以及 VBOX 对齐的加减速分析与导入 VBO 时间轴修复（2026-11-27）。
+基于 Windows 0.3.6（2026-12-08）。历次版本内容见上方「最近更新」。
 
 ```text
 在线采集（DataSourceSession 管理源生命周期）
