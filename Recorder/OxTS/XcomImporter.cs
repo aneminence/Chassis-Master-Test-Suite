@@ -181,64 +181,68 @@ public static class XcomImporter
             var m = measurements[mi];
             if (!m.IsKinematicsValid && !m.IsImuValid)
                 continue;
-
-            var speedKph = m.IsKinematicsValid ? m.SpeedHorizontalMps * 3.6 : double.NaN;
-            var lat = m.IsKinematicsValid ? m.LatitudeDeg : double.NaN;
-            var lon = m.IsKinematicsValid ? m.LongitudeDeg : double.NaN;
-            var alt = m.IsKinematicsValid ? m.AltitudeM : double.NaN;
-            var heading = m.IsKinematicsValid ? NormalizeHeading(m.HeadingDeg) : double.NaN;
-
-            // Host-frame accel: OxTS X forward, Y right, Z down (typical). Map to CMTS Long/Lat/Vert.
-            var longAcc = m.IsImuValid ? m.AccelXMps2 : double.NaN;
-            var latAcc = m.IsImuValid ? m.AccelYMps2 : double.NaN;
-            var vertAcc = m.IsImuValid ? -m.AccelZMps2 : double.NaN; // CMTS Z up-ish vs OxTS down
-            var yaw = m.IsImuValid ? m.YawRateDegps : double.NaN;
-
-            var channels = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
-            {
-                [ChannelIds.Velocity] = speedKph,
-                [ChannelIds.Longacc] = longAcc,
-                [ChannelIds.Latacc] = latAcc,
-                [ChannelIds.ZAccel] = vertAcc,
-                [ChannelIds.YawRate] = yaw,
-                [ChannelIds.Heading] = heading,
-                [ChannelIds.Latitude] = lat,
-                [ChannelIds.Longitude] = lon,
-                [ChannelIds.Height] = alt,
-                ["vn_mps"] = m.VelocityNorthMps,
-                ["ve_mps"] = m.VelocityEastMps,
-                ["vd_mps"] = m.VelocityDownMps,
-                ["pitch_deg"] = m.PitchDeg,
-                ["roll_deg"] = m.RollDeg,
-                ["nav_status"] = m.NavigationStatus,
-                ["wx_degps"] = m.AngRateXRadps * (180.0 / Math.PI),
-                ["wy_degps"] = m.AngRateYRadps * (180.0 / Math.PI),
-                ["ax_mps2"] = m.AccelXMps2,
-                ["ay_mps2"] = m.AccelYMps2,
-                ["az_mps2"] = m.AccelZMps2
-            };
-
-            list.Add(new VehicleSample
-            {
-                Timestamp = timestamps[mi],
-                Sequence = seq++,
-                SpeedKph = double.IsNaN(speedKph) ? 0 : speedKph,
-                LongitudinalAcceleration = double.IsNaN(longAcc) ? 0 : longAcc,
-                LateralAcceleration = double.IsNaN(latAcc) ? 0 : latAcc,
-                VerticalAcceleration = double.IsNaN(vertAcc) ? 0 : vertAcc,
-                YawRate = double.IsNaN(yaw) ? 0 : yaw,
-                Heading = double.IsNaN(heading) ? 0 : heading,
-                Latitude = double.IsNaN(lat) ? 0 : lat,
-                Longitude = double.IsNaN(lon) ? 0 : lon,
-                Altitude = double.IsNaN(alt) ? 0 : alt,
-                Channels = channels
-            });
+            list.Add(ToNcomSample(m, timestamps[mi], seq++));
         }
 
         return list;
     }
 
-    private static VehicleSample ToRcomSample(RcomExtendedRange er, long seq, long? timeNs)
+    public static VehicleSample ToNcomSample(NcomMeasurement m, long timestampMs, long sequence)
+    {
+        var speedKph = m.IsKinematicsValid ? m.SpeedHorizontalMps * 3.6 : double.NaN;
+        var lat = m.IsKinematicsValid ? m.LatitudeDeg : double.NaN;
+        var lon = m.IsKinematicsValid ? m.LongitudeDeg : double.NaN;
+        var alt = m.IsKinematicsValid ? m.AltitudeM : double.NaN;
+        var heading = m.IsKinematicsValid ? NormalizeHeading(m.HeadingDeg) : double.NaN;
+
+        // Host-frame accel: OxTS X forward, Y right, Z down (typical). Map to CMTS Long/Lat/Vert.
+        var longAcc = m.IsImuValid ? m.AccelXMps2 : double.NaN;
+        var latAcc = m.IsImuValid ? m.AccelYMps2 : double.NaN;
+        var vertAcc = m.IsImuValid ? -m.AccelZMps2 : double.NaN; // CMTS Z up-ish vs OxTS down
+        var yaw = m.IsImuValid ? m.YawRateDegps : double.NaN;
+
+        var channels = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+        {
+            [ChannelIds.Velocity] = speedKph,
+            [ChannelIds.Longacc] = longAcc,
+            [ChannelIds.Latacc] = latAcc,
+            [ChannelIds.ZAccel] = vertAcc,
+            [ChannelIds.YawRate] = yaw,
+            [ChannelIds.Heading] = heading,
+            [ChannelIds.Latitude] = lat,
+            [ChannelIds.Longitude] = lon,
+            [ChannelIds.Height] = alt,
+            ["vn_mps"] = m.VelocityNorthMps,
+            ["ve_mps"] = m.VelocityEastMps,
+            ["vd_mps"] = m.VelocityDownMps,
+            ["pitch_deg"] = m.PitchDeg,
+            ["roll_deg"] = m.RollDeg,
+            ["nav_status"] = m.NavigationStatus,
+            ["wx_degps"] = m.AngRateXRadps * (180.0 / Math.PI),
+            ["wy_degps"] = m.AngRateYRadps * (180.0 / Math.PI),
+            ["ax_mps2"] = m.AccelXMps2,
+            ["ay_mps2"] = m.AccelYMps2,
+            ["az_mps2"] = m.AccelZMps2
+        };
+
+        return new VehicleSample
+        {
+            Timestamp = timestampMs,
+            Sequence = sequence,
+            SpeedKph = double.IsNaN(speedKph) ? 0 : speedKph,
+            LongitudinalAcceleration = double.IsNaN(longAcc) ? 0 : longAcc,
+            LateralAcceleration = double.IsNaN(latAcc) ? 0 : latAcc,
+            VerticalAcceleration = double.IsNaN(vertAcc) ? 0 : vertAcc,
+            YawRate = double.IsNaN(yaw) ? 0 : yaw,
+            Heading = double.IsNaN(heading) ? 0 : heading,
+            Latitude = double.IsNaN(lat) ? 0 : lat,
+            Longitude = double.IsNaN(lon) ? 0 : lon,
+            Altitude = double.IsNaN(alt) ? 0 : alt,
+            Channels = channels
+        };
+    }
+
+    public static VehicleSample ToRcomSample(RcomExtendedRange er, long seq, long? timeNs)
     {
         static double OrNan(double? v) => v ?? double.NaN;
 
