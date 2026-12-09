@@ -62,14 +62,13 @@
 - **未经确认不得修改无关功能**（含顺手重构、改默认主题、改未点名的格式）。
 - **不合并 `main`**，除非用户明确要求。
 - **版本号**：遵守根目录 `VERSIONING.md`；未经用户要求发版/bump，不得改 `.csproj` 的 `Version` / 打 `v*` tag。
-- 不提交密钥、隐私路径、大体积原始路测（`*.vbo` 默认忽略；测试夹具除外）。
+- 真实路测、凭据和隐私信息留在受控目录。
 - 破坏性 git（force-push、reset --hard、amend 已推送）须先说明并获确认。
 - 不向外发邮件/消息等不可逆操作，除非用户逐条批准。
 - **不要把 ECC 装进任何 Agent 全局配置**；资料只留在本仓库 `.ai-workflows/`。
 
 ## 仓库速查
 
-- 技术栈：WPF / `net10.0-windows`；测试项目 `ChassisMasterTestSuite.Tests` 为 `net10.0`（链接纯逻辑源码）。
 - 离线轨迹：VBO / KML → OfflineFileSet → TrackMap。
 - GSpot：实时 WS 与设备 `.vbo` 列含义可能不同于 Racelogic；改解析前先看测试与 `custom/cmts-gnss-imu.md`（占位）。
 - 机器：在用户 PC（如 P16）改代码；命令分条执行。
