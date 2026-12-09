@@ -78,6 +78,12 @@ public static class CMTSRemoteParser
         "speedKph", "ax", "ay", "az", "yawRateDps", "lat", "lon", "altM", "headingDeg"
     };
 
+    private static readonly HashSet<string> SampleCoreChannelIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ChannelIds.Velocity, ChannelIds.Longacc, ChannelIds.Latacc, ChannelIds.ZAccel, ChannelIds.YawRate,
+        ChannelIds.Latitude, ChannelIds.Longitude, ChannelIds.Height, ChannelIds.Heading
+    };
+
     /// <summary>
     /// Android Live/CSV source → component suffixes when payload carries an array/object.
     /// Only used to name Channels; never invents values that are not on the wire.
@@ -577,6 +583,11 @@ public static class CMTSRemoteParser
         foreach (var prop in payload.EnumerateObject())
         {
             if (ReservedPayloadKeys.Contains(prop.Name))
+                continue;
+
+            // Scalar aliases cannot supply the canonical channel when its typed field is invalid.
+            bool scalar = prop.Value.ValueKind is JsonValueKind.Number or JsonValueKind.String;
+            if (scalar && SampleCoreChannelIds.Contains(prop.Name))
                 continue;
 
             FlattenJsonValue(prop.Name, prop.Value, channels);

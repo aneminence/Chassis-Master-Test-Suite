@@ -506,6 +506,34 @@ public class CMTSRemoteParserTests
         Assert.Null(missingReceive.ReceiveTimeMs);
     }
 
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    public void Sample_CoreFieldsControlCanonicalChannels(string validSpeed)
+    {
+        var result = MapSamplePayload($$"""
+            {"seq":12,"measureTimeMs":1700000000123,"speedKph":17,"valid":{"speed":{{validSpeed}}},
+             "VELOCITY":99,"height":42,"velocity":{"filtered":8},"phone.gyro.y":4}
+            """);
+
+        var sample = Assert.IsType<VehicleSample>(result.Sample);
+        if (validSpeed == "true")
+        {
+            Assert.Equal(17.0, sample.SpeedKph);
+            Assert.Equal(17.0, sample.Channels[ChannelIds.Velocity]);
+        }
+        else
+        {
+            Assert.True(double.IsNaN(sample.SpeedKph));
+            Assert.False(sample.Channels.ContainsKey(ChannelIds.Velocity));
+        }
+
+        Assert.True(double.IsNaN(sample.Altitude));
+        Assert.False(sample.Channels.ContainsKey(ChannelIds.Height));
+        Assert.Equal(8.0, sample.Channels["velocity.filtered"]);
+        Assert.Equal(4.0, sample.Channels["phone.gyro.y"]);
+    }
+
     private static CMTSRemoteParser.SampleParseResult MapSamplePayload(string payload)
     {
         Assert.True(CMTSRemoteParser.TryParseEnvelope(
