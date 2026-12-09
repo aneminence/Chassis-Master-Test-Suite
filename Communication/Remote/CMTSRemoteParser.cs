@@ -383,7 +383,7 @@ public static class CMTSRemoteParser
         long? measureTimeMs = null;
         if (payload.TryGetProperty("measureTimeMs", out var mt) &&
             mt.ValueKind != JsonValueKind.Null &&
-            TryReadInt64(mt, out var mtv))
+            TryReadSampleMilliseconds(mt, out var mtv))
         {
             measureTimeMs = mtv;
         }
@@ -400,7 +400,7 @@ public static class CMTSRemoteParser
         long? receiveTimeMs = null;
         if (payload.TryGetProperty("receiveTimeMs", out var rt) &&
             rt.ValueKind != JsonValueKind.Null &&
-            TryReadInt64(rt, out var rtv))
+            TryReadSampleMilliseconds(rt, out var rtv))
         {
             receiveTimeMs = rtv;
         }
@@ -731,26 +731,7 @@ public static class CMTSRemoteParser
             return null;
         }
 
-        if (!payload.TryGetProperty(field, out var el) ||
-            el.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
-        {
-            return null;
-        }
-
-        if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var d))
-            return d;
-
-        if (el.ValueKind == JsonValueKind.String &&
-            double.TryParse(
-                el.GetString(),
-                NumberStyles.Float,
-                CultureInfo.InvariantCulture,
-                out d))
-        {
-            return d;
-        }
-
-        return null;
+        return ReadOptionalDoubleUngated(payload, field);
     }
 
     private static void AddChannel(
@@ -794,6 +775,17 @@ public static class CMTSRemoteParser
             return true;
         }
 
+        return false;
+    }
+
+    private static bool TryReadSampleMilliseconds(JsonElement element, out long milliseconds)
+    {
+        if (element.ValueKind == JsonValueKind.Number)
+            return element.TryGetInt64(out milliseconds);
+        if (element.ValueKind == JsonValueKind.String)
+            return long.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out milliseconds);
+
+        milliseconds = 0;
         return false;
     }
 
