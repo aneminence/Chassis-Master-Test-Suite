@@ -125,4 +125,15 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
+
+  <Target Name="CheckLogicTestDependencies" AfterTargets="ResolveReferences">
+    <Error Condition="'$(TargetPlatformIdentifier)' != ''"
+           Text="Logic tests must target platform-neutral .NET. Put Windows UI tests in the rendering project." />
+    <Error Condition="'%(ReferencePath.Filename)' == 'PresentationCore' Or
+                      '%(ReferencePath.Filename)' == 'PresentationFramework' Or
+                      '%(ReferencePath.Filename)' == 'ScottPlot' Or
+                      '%(ReferencePath.Filename)' == 'ScottPlot.WPF'"
+           Text="Logic tests cannot reference %(ReferencePath.Filename). Put rendering tests in the rendering project." />
+  </Target>
+
 </Project>

@@ -78,6 +78,12 @@ public static class CMTSRemoteParser
         "speedKph", "ax", "ay", "az", "yawRateDps", "lat", "lon", "altM", "headingDeg"
     };
 
+    private static readonly HashSet<string> SampleCoreChannelIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ChannelIds.Velocity, ChannelIds.Longacc, ChannelIds.Latacc, ChannelIds.ZAccel, ChannelIds.YawRate,
+        ChannelIds.Latitude, ChannelIds.Longitude, ChannelIds.Height, ChannelIds.Heading
+    };
+
     /// <summary>
     /// Android Live/CSV source → component suffixes when payload carries an array/object.
     /// Only used to name Channels; never invents values that are not on the wire.
@@ -383,7 +389,7 @@ public static class CMTSRemoteParser
         long? measureTimeMs = null;
         if (payload.TryGetProperty("measureTimeMs", out var mt) &&
             mt.ValueKind != JsonValueKind.Null &&
-            TryReadInt64(mt, out var mtv))
+            TryReadSampleMilliseconds(mt, out var mtv))
         {
             measureTimeMs = mtv;
         }
@@ -400,7 +406,7 @@ public static class CMTSRemoteParser
         long? receiveTimeMs = null;
         if (payload.TryGetProperty("receiveTimeMs", out var rt) &&
             rt.ValueKind != JsonValueKind.Null &&
-            TryReadInt64(rt, out var rtv))
+            TryReadSampleMilliseconds(rt, out var rtv))
         {
             receiveTimeMs = rtv;
         }
@@ -579,6 +585,11 @@ public static class CMTSRemoteParser
             if (ReservedPayloadKeys.Contains(prop.Name))
                 continue;
 
+            // Scalar aliases cannot supply the canonical channel when its typed field is invalid.
+            bool scalar = prop.Value.ValueKind is JsonValueKind.Number or JsonValueKind.String;
+            if (scalar && SampleCoreChannelIds.Contains(prop.Name))
+                continue;
+
             FlattenJsonValue(prop.Name, prop.Value, channels);
         }
     }
@@ -731,26 +742,7 @@ public static class CMTSRemoteParser
             return null;
         }
 
-        if (!payload.TryGetProperty(field, out var el) ||
-            el.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
-        {
-            return null;
-        }
-
-        if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var d))
-            return d;
-
-        if (el.ValueKind == JsonValueKind.String &&
-            double.TryParse(
-                el.GetString(),
-                NumberStyles.Float,
-                CultureInfo.InvariantCulture,
-                out d))
-        {
-            return d;
-        }
-
-        return null;
+        return ReadOptionalDoubleUngated(payload, field);
     }
 
     private static void AddChannel(
@@ -794,6 +786,17 @@ public static class CMTSRemoteParser
             return true;
         }
 
+        return false;
+    }
+
+    private static bool TryReadSampleMilliseconds(JsonElement element, out long milliseconds)
+    {
+        if (element.ValueKind == JsonValueKind.Number)
+            return element.TryGetInt64(out milliseconds);
+        if (element.ValueKind == JsonValueKind.String && element.GetString() is string text && !text.Contains('\0'))
+            return long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out milliseconds);
+
+        milliseconds = 0;
         return false;
     }
 

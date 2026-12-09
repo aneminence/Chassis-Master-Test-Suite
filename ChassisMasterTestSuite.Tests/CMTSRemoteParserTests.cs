@@ -458,4 +458,87 @@ public class CMTSRemoteParserTests
         Assert.Null(info.ZeroedAtElapsedNanos);
         Assert.Equal(100ul, info.NextSeq);
     }
+
+    [Theory]
+    [InlineData("1e400")]
+    [InlineData("\"Infinity\"")]
+    [InlineData("\"-Infinity\"")]
+    [InlineData("\"NaN\"")]
+    public void Sample_LeavesNonFiniteCoreChannelsUnavailable(string value)
+    {
+        var result = MapSamplePayload($$"""
+            {"seq":12,"measureTimeMs":1700000000123,"speedKph":{{value}},
+             "ax":{{value}},"lat":{{value}},"headingDeg":{{value}},"ay":"-1.25","phone.gyro.y":4}
+            """);
+
+        var sample = Assert.IsType<VehicleSample>(result.Sample);
+        Assert.True(double.IsNaN(sample.SpeedKph));
+        Assert.True(double.IsNaN(sample.LongitudinalAcceleration));
+        Assert.True(double.IsNaN(sample.Latitude));
+        Assert.True(double.IsNaN(sample.Heading));
+        Assert.DoesNotContain(ChannelIds.Velocity, sample.Channels.Keys);
+        Assert.DoesNotContain(ChannelIds.Longacc, sample.Channels.Keys);
+        Assert.DoesNotContain(ChannelIds.Latitude, sample.Channels.Keys);
+        Assert.DoesNotContain(ChannelIds.Heading, sample.Channels.Keys);
+        Assert.Equal(-1.25, sample.LateralAcceleration);
+        Assert.Equal(4.0, sample.Channels["phone.gyro.y"]);
+    }
+
+    [Theory]
+    [InlineData("1700000000123.9")]
+    [InlineData("1700000000123.0")]
+    [InlineData("1e3")]
+    [InlineData("9223372036854775808")]
+    [InlineData("-9223372036854775809")]
+    [InlineData("1e400")]
+    [InlineData("\"1700000000123\\u0000\"")]
+    public void Sample_DoesNotUseLossyOrSynthesizedMilliseconds(string value)
+    {
+        var missingMeasure = MapSamplePayload($$"""
+            {"seq":12,"measureTimeMs":{{value}},"receiveTimeMs":1700000000223}
+            """);
+        Assert.Null(missingMeasure.Sample);
+        Assert.Equal("missing_measureTimeMs", missingMeasure.SkipReason);
+
+        var missingReceive = MapSamplePayload($$"""
+            {"seq":12,"measureTimeMs":"1700000000123","receiveTimeMs":{{value}}}
+            """);
+        Assert.Equal(1700000000123L, Assert.IsType<VehicleSample>(missingReceive.Sample).Timestamp);
+        Assert.Null(missingReceive.ReceiveTimeMs);
+    }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    public void Sample_CoreFieldsControlCanonicalChannels(string validSpeed)
+    {
+        var result = MapSamplePayload($$"""
+            {"seq":12,"measureTimeMs":1700000000123,"speedKph":17,"valid":{"speed":{{validSpeed}}},
+             "VELOCITY":99,"height":42,"velocity":{"filtered":8},"phone.gyro.y":4}
+            """);
+
+        var sample = Assert.IsType<VehicleSample>(result.Sample);
+        if (validSpeed == "true")
+        {
+            Assert.Equal(17.0, sample.SpeedKph);
+            Assert.Equal(17.0, sample.Channels[ChannelIds.Velocity]);
+        }
+        else
+        {
+            Assert.True(double.IsNaN(sample.SpeedKph));
+            Assert.False(sample.Channels.ContainsKey(ChannelIds.Velocity));
+        }
+
+        Assert.True(double.IsNaN(sample.Altitude));
+        Assert.False(sample.Channels.ContainsKey(ChannelIds.Height));
+        Assert.Equal(8.0, sample.Channels["velocity.filtered"]);
+        Assert.Equal(4.0, sample.Channels["phone.gyro.y"]);
+    }
+
+    private static CMTSRemoteParser.SampleParseResult MapSamplePayload(string payload)
+    {
+        Assert.True(CMTSRemoteParser.TryParseEnvelope(
+            "{\"type\":\"stream.sample\",\"payload\":" + payload + "}", out var envelope));
+        return CMTSRemoteParser.TryMapSample(envelope!);
+    }
 }

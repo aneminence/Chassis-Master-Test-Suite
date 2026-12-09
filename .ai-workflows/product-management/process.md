@@ -89,7 +89,7 @@
 
 ## 7. 测试与验收
 
-- **工程验收**：`custom/verification-loop`（编译 + `dotnet test`；未跑不得声称通过）。
+- **工程验收**：[验证记录与实窗检查](../README.md)。
 - **产品 / 试车验收**：按 PRD 验收标准 + `templates/acceptance-checklist.md`；场边路径由试验同学把关。
 - 未达验收：修复或削减范围并更新 PRD「变更记录」，禁止「先合再补文档」作为默认。
 

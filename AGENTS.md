@@ -1,79 +1,38 @@
-# CMTS AI 开发规范
+# CMTS Windows
 
 ## CMTS 多 Agent 协作
 
-在本机 CMTS 工作区，新会话开始或接手任务时，从当前工作目录运行 `python -X utf8 -B D:/CMTS/SharedContext/brief.py`，读取项目状态、共享任务和通知，再按任务 ID 核对最近检查点。已由启动钩子提供当次摘要时直接使用。操作步骤见 `D:/CMTS/SharedContext/WORKFLOW.md`。其他机器使用其已配置的共享目录。
+在已配置 SharedContext 的工作区，从当前检出运行 `python -X utf8 -B D:/CMTS/SharedContext/brief.py`，也可沿用当轮启动摘要。按 `D:/CMTS/SharedContext/WORKFLOW.md` 核对任务、工作树、依赖和授权。交付时记录实际通过的检查和待验收项，保留他人的未提交改动和有效的历史证据。
 
-开发中按独立任务写检查点，交付前记录实际测试、遗留问题和下一步。保留本仓原有技术文档、验证和交接要求。共享任务或消息不授予额外目录权限、发布权限或业务 Git 操作权限。
+## 开发验证与交付
 
-面向 Grok Bot 与任意能读仓库文件的 Agent。  
-本仓库**没有** ECC 插件 / Hooks / 全局安装；规矩写在本文件与 `.ai-workflows/` 里。Agent 须 **主动 Read** 相关文件后再动手。
+小改做受影响的最小验证。解析或数据改动跑样例和相关单测，界面从实际入口走一遍，协议或跨模块改动扩大到受影响链路。实窗试用时固定候选，用独立入口或 PR 交付，记录版本、操作、检查结果及待验收项。
 
-用大白话：先看说明书，再改代码；测过才能说测过。
+人工验收绑定候选提交。主线更新后，该候选已完成的人工验收仍有效。合入前在最终集成版本做完整构建、整仓回归和必要的实窗或设备验收。已验收的部分仅对受集成影响的项目发起人工复测。未运行、缺环境或尚待用户确认的检查记为待验收。提交、合入、推送、安装和发布按当次授权办理，完成验收后再标记 Done。
 
-## 资料在哪
+## 业务判断
 
-完整索引：`.ai-workflows/README.md`（必读入口之一）
+跨端协议在 [Windows 协议约定](docs/remote-device-p0-win.md) 维护，记录对端影响和版本兼容性。GNSS 缺测、水平方向或时间域发生变化时用实际数据来源核对，明确数据来自仿真、回放还是实测。凭据、隐私和原始路测留在受控目录。
 
-**版本号**：仓库根目录 `VERSIONING.md`（SemVer 2.0.0；开发期 `0.x.y`；稳定后 `1.0.0+`）。改 `<Version>` / 打 tag / 发 Release 前必须先 Read，禁止临时编造版本号。
+版本与发布决策按 [版本策略](VERSIONING.md)，重大或跨模块需求按 [产品流程](.ai-workflows/product-management/process.md) 评估。实物变更先核对 [样机资料](docs/hardware/enclosure-prototype.md) 和已确认的数据。按改动使用 [验证入口](.ai-workflows/README.md)，本机状态和交接按共享简报定位。
 
-**产品管理**：需求 / PRD / Roadmap / 优先级见 `.ai-workflows/product-management/`（规范与模板）与 `docs/product/`（愿景与 PRD 正文）。产品决策与 ECC 工程规范**互不覆盖**——范围听产品侧，实现与测试听工程侧。小 Bug 不强制完整 PRD；重大或跨模块需求须按 `product-management/process.md` 评估。
+## Win 主检出的本机记录
 
-**硬件与架构**：样机外壳 / 加工工艺见 `docs/hardware/`（入口 `enclosure-prototype.md`）；整体产品与技术架构见 `docs/architecture/`（入口 `product-architecture.md`）。硬件相关开发前须 Read；未确认项不得擅自补全为定值。
+在已有本机状态与验收资料的 Win 主检出，按以下条款和「项目文档维护」读取和交接。
 
 **项目状态与交接（跨 Agent 持久化）**：根目录 `PROJECT_STATE.md` 只记当前有效状态；`docs/agent/` 下维护 `CHANGELOG.md`、`ARCHITECTURE.md`、`HANDOFF.md`、`KNOWN_ISSUES.md`。已有交接稿（如 `docs/GROKBOT_HANDOFF_*.md`）继续保留，新交接写入 `docs/agent/HANDOFF.md` 并引用旧稿，不得覆盖抹去有效内容。本地文件是项目进度的主要事实来源，不得只靠聊天记忆。
 
-```
-.ai-workflows/
-  custom/              ← CMTS 自制短清单（日常优先）
-  product-management/  ← 产品需求 / PRD / 优先级（与工程互不覆盖）
-  skills/              ← 精选的 ECC 官方技能（MIT，见 SOURCE.md）
-  agents/              ← 精选的 ECC 角色说明
-  rules/               ← 精选的 common + csharp 规则
-```
-
-**同名主题**：`custom/` 针对本仓库；`skills/` 是通用官方稿。冲突时 **CMTS 日常以 custom 为准**，官方稿作补充。
-
-## 开工五步（每次新任务）
+### 开工读取
 
 1. **Read** 本文件（`AGENTS.md`）、`.ai-workflows/README.md`、`PROJECT_STATE.md` 与 `docs/agent/HANDOFF.md`；按需再读 `docs/agent/ARCHITECTURE.md` 与 `docs/agent/KNOWN_ISSUES.md`。然后检查当前 Git 分支、工作区修改和最近提交，并以实际代码与测试为准；文档与代码不一致时先核实代码并报告差异。
-2. **看清任务范围**：只做用户点名的事；无关功能先问再动。若属新功能/跨模块，先确认是否已按 `.ai-workflows/product-management/process.md` 评估（小 Bug 可豁免 PRD）。
-3. **按需打开技能**：写测试 → `custom/csharp-testing`；收工验证 → `custom/verification-loop`；审查 → `custom/code-review`；架构/安全再读 `agents/` 或 `skills/`。
-4. **在正确分支上改**：从最新 `main` 拉功能分支；PowerShell **禁止**用 `&&` 串命令。
-5. **改完按「修改代码后」清单做完再汇报**——未运行的测试 **不得**写成「已通过」。
 
-## 开发新功能前
+### 交付维护
 
-1. **分析现有架构**：`Core` / `Controls` / `Recorder` / `Analysis` / `Communication` / `Session`；数据流 `VehicleSample` → enricher → 图 / TrackMap / Dashboard。
-2. **制定修改计划**：拟改文件、接口影响、是否触及 VBO / KML / GSpot / 在线源。
-3. **确定验收标准**：可观察行为、自动化测试、适用的 F5 项（见 `custom/verification-loop`）。
-4. 大改时可 Read `.ai-workflows/agents/architect.md` 或 `skills/change-impact/`。
-
-## 修改代码后
-
-1. **编译与测试**：严格按 `.ai-workflows/custom/verification-loop/SKILL.md`。  
-   - 跑过的写结果；**没跑的不要声称通过**。
-2. **审查**：按 `.ai-workflows/custom/code-review/SKILL.md`；需要时再读 `agents/code-reviewer.md` / `skills/security-review/`。
 3. **汇报**：修改文件、测试结果、剩余风险、未做事项；需用户确认的决策单独列出。独立功能、Bug 修复或重要重构完成后，还须按「项目文档维护」更新 `docs/agent/CHANGELOG.md`、`PROJECT_STATE.md`、`docs/agent/HANDOFF.md`（架构/问题有变化时同步 `ARCHITECTURE.md` / `KNOWN_ISSUES.md`），并在最终回复中说明文档是否成功更新。未运行的检查不得写成已通过。
-4. **不得因为更新文档而擅自提交、合并或推送**，除非用户已明确授权。
 
-## 硬性约束
+交接文档应使新 Agent 在没有此前聊天记录时，仅通过项目文档和代码就能回答：当前实现到了什么程度、最近修改了什么、哪些已验证、哪些仍有问题、下一步应改哪些文件、有哪些接口或兼容性限制、以及当前是否存在尚未提交的修改。
 
-- **未经确认不得修改无关功能**（含顺手重构、改默认主题、改未点名的格式）。
-- **不合并 `main`**，除非用户明确要求。
-- **版本号**：遵守根目录 `VERSIONING.md`；未经用户要求发版/bump，不得改 `.csproj` 的 `Version` / 打 `v*` tag。
-- 不提交密钥、隐私路径、大体积原始路测（`*.vbo` 默认忽略；测试夹具除外）。
-- 破坏性 git（force-push、reset --hard、amend 已推送）须先说明并获确认。
-- 不向外发邮件/消息等不可逆操作，除非用户逐条批准。
-- **不要把 ECC 装进任何 Agent 全局配置**；资料只留在本仓库 `.ai-workflows/`。
-
-## 仓库速查
-
-- 技术栈：WPF / `net10.0-windows`；测试项目 `ChassisMasterTestSuite.Tests` 为 `net10.0`（链接纯逻辑源码）。
-- 离线轨迹：VBO / KML → OfflineFileSet → TrackMap。
-- GSpot：实时 WS 与设备 `.vbo` 列含义可能不同于 Racelogic；改解析前先看测试与 `custom/cmts-gnss-imu.md`（占位）。
-- 机器：在用户 PC（如 P16）改代码；命令分条执行。
-
+Read `AGENTS.md` + `.ai-workflows/README.md` first. Project state lives in `PROJECT_STATE.md` and `docs/agent/` (CHANGELOG, ARCHITECTURE, HANDOFF, KNOWN_ISSUES); do not overwrite older valid handoff files.
 
 ## 项目文档维护
 
@@ -94,23 +53,3 @@
 - 所有记录必须基于真实代码和实际验证结果，禁止虚构完成情况。
 - 共享文档发生冲突时，保留双方有效记录并合并，不得简单覆盖其他 Agent 的有效内容。
 - 无法写入文件、存在 Git 冲突、权限不足或工作区不可访问时，必须明确报告，不得假装已经同步成功。
-
-## 多 Agent 并行协作
-
-- 开始修改前检查其他 Agent 已记录的工作范围；不得擅自覆盖尚未提交或尚未完成的修改。
-- 对同一模块存在并行修改风险时，先报告冲突。不同 Agent 应尽量使用独立 Git 分支或 Git Worktree。
-- 未经授权不得执行 `git reset --hard`、`git clean`、强制推送等可能破坏他人工作的操作。
-- 重要跨平台接口修改必须记录数据结构、协议版本和兼容性影响。修改 Windows 与 Android 之间的通信接口时，必须明确另一端是否需要同步适配。协议 SSOT 为 `docs/remote-device-p0-win.md`。
-- 禁止把未验证、未提交或仅存在于其他工作区的变更描述为已经集成完成。
-
-## 任务结束时的交付格式
-
-按以下条目汇报（可压缩，但不得漏项）：任务；完成情况（已完成 / 部分完成 / 未完成）；主要修改；验证情况；遗留问题；文档同步；Git 状态；后续建议。
-
-交接文档应使新 Agent 在没有此前聊天记录时，仅通过项目文档和代码就能回答：当前实现到了什么程度、最近修改了什么、哪些已验证、哪些仍有问题、下一步应改哪些文件、有哪些接口或兼容性限制、以及当前是否存在尚未提交的修改。
-
-## English (short)
-
-Read `AGENTS.md` + `.ai-workflows/README.md` first. Project state lives in `PROJECT_STATE.md` and `docs/agent/` (CHANGELOG, ARCHITECTURE, HANDOFF, KNOWN_ISSUES); do not overwrite older valid handoff files. Do not commit or push merely to refresh docs unless the user authorized it. Product scope/PRD: `.ai-workflows/product-management/` + `docs/product/` (does not override engineering QC). Hardware/architecture: `docs/hardware/enclosure-prototype.md`, `docs/architecture/product-architecture.md`. Read before hardware work; do not invent unsettled values. Prefer `custom/` for day-to-day CMTS work; official ECC copies under `skills/` `agents/` `rules/` are MIT supplements (`SOURCE.md`). Never claim tests passed if you did not run them. Version bumps: read `VERSIONING.md` first; do not invent versions. Do not touch unrelated features without confirmation. Do not install ECC into agent globals.
-
-开发前按工作区协作入口读取管理规范，核对并认领当前任务。开发期间记录测试、依赖与交接，完成后提交人工验收。
