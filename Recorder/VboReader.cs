@@ -21,6 +21,8 @@ namespace Chassis_Master_Test_Suite.Recorder;
 ///    单位一律由本类内置的换算规则决定。
 /// 4. 数据行为空格分隔的定宽文本。
 /// </summary>
+public sealed record VboMappedSample(string RawDataLine, VehicleSample Sample);
+
 public sealed class VboReader
 {
     /// <summary>
@@ -88,55 +90,64 @@ public sealed class VboReader
     ///
     /// 按行读取文本，保留完整样本列表；避免同时保留所有原始文本行。
     /// </summary>
-    public List<VehicleSample> ReadAll()
+    /// <summary>
+    /// 读入文件并解析出全部样本。
+    /// </summary>
+    public List<VehicleSample> ReadAll() =>
+        ReadAllMapped().Select(m => m.Sample).ToList();
+
+    /// <summary>
+    /// Like <see cref="ReadAll"/>, but keeps the original <c>[data]</c> row text
+    /// for each sample that survives parsing and timestamp sanitizing.
+    /// </summary>
+    public List<VboMappedSample> ReadAllMapped()
     {
-        var samples = new List<VehicleSample>();
-
+        var mapped = new List<VboMappedSample>();
         var lines = File.ReadLines(FilePath);
-
         var section = string.Empty;
-
         long sequence = 0;
+        var preamble = new System.Text.StringBuilder();
+        var inData = false;
+        string? detectedNewLine = null;
 
         foreach (var rawLine in lines)
         {
-            var line = rawLine;
-
-            // 去掉可能存在的 BOM（本程序自己写文件时不写 BOM，
-            // 但外部工具导出的文件可能有）。
-            if (line.Length > 0 && line[0] == '\uFEFF')
+            if (detectedNewLine is null)
             {
+                // File.ReadLines strips endings; detect from raw file once.
+                var probe = File.ReadAllText(FilePath);
+                detectedNewLine = probe.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+                DetectedNewLine = detectedNewLine;
+            }
+
+            var line = rawLine;
+            if (line.Length > 0 && line[0] == '\uFEFF')
                 line = line[1..];
+
+            if (!inData)
+            {
+                preamble.Append(rawLine);
+                preamble.Append(detectedNewLine);
             }
 
             var trimmed = line.Trim();
-
-            // 空行跳过。
             if (trimmed.Length == 0)
-            {
                 continue;
-            }
 
-            // 段标记。
-            if (trimmed.StartsWith('[') &&
-                trimmed.EndsWith(']'))
+            if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
             {
                 section = trimmed[1..^1];
-
-                // 进入 [data] 之前先把列下标建好，
-                // 否则解析数据行时取不到任何列。
                 if (section == "data")
                 {
+                    inData = true;
                     if (_captureOrigin.HasValue)
                     {
-                        // Cached-run exports escape arbitrary channel IDs into legal VBO column tokens.
                         for (int i = 0; i < Columns.Count; i++)
                             Columns[i] = Uri.UnescapeDataString(Columns[i]);
                         TreatTimestampsAsTimeOfDay = false;
                     }
                     BuildColumnIndex();
                 }
-
                 continue;
             }
 
@@ -157,13 +168,8 @@ public sealed class VboReader
                             CultureInfo.InvariantCulture, DateTimeStyles.None, out var origin))
                         _captureOrigin = origin;
 
-                    if (trimmed.StartsWith(
-                            "Log Rate",
-                            StringComparison.OrdinalIgnoreCase))
-                    {
+                    if (trimmed.StartsWith("Log Rate", StringComparison.OrdinalIgnoreCase))
                         LogRateHz = ParseTrailingNumber(trimmed);
-                    }
-
                     break;
 
                 case "SessionData":
@@ -171,43 +177,45 @@ public sealed class VboReader
                     break;
 
                 case "column names":
-                    // 真实 Racelogic 导出文件把全部列名
-                    // 放在同一行，用空格分隔（不是一行一个）。
-                    // 这里按空格拆开，最后一项后面可能带空格，
-                    // RemoveEmptyEntries 会去掉空项。
-                    Columns.AddRange(
-                        line.Split(
-                            ' ',
-                            StringSplitOptions.RemoveEmptyEntries));
+                    Columns.AddRange(line.Split(' ', StringSplitOptions.RemoveEmptyEntries));
                     break;
 
                 case "data":
                     var sample = ParseDataLine(line, sequence);
-
                     if (sample != null)
                     {
-                        samples.Add(sample);
+                        mapped.Add(new VboMappedSample(line, sample));
                         sequence++;
                     }
                     else
                     {
                         SkippedDataLines++;
                     }
-
                     break;
             }
         }
 
-        if (_captureOrigin.HasValue) return samples;
-        var sanitized = VboTimestampSanitizer.DropIsolatedOutliers(samples);
-        if (!ReferenceEquals(sanitized, samples))
-        {
-            SkippedDataLines += samples.Count - sanitized.Count;
-            return sanitized as List<VehicleSample> ?? sanitized.ToList();
-        }
+        HeaderTextThroughDataMarker = preamble.ToString();
 
-        return samples;
+        if (_captureOrigin.HasValue)
+            return mapped;
+
+        var samples = mapped.Select(m => m.Sample).ToList();
+        var sanitized = VboTimestampSanitizer.DropIsolatedOutliers(samples);
+        if (ReferenceEquals(sanitized, samples) || sanitized.Count == samples.Count)
+            return mapped;
+
+        SkippedDataLines += samples.Count - sanitized.Count;
+        var keep = new HashSet<VehicleSample>(sanitized);
+        return mapped.Where(m => keep.Contains(m.Sample)).ToList();
     }
+
+    /// <summary>Exact text from file start through the <c>[data]</c> line (inclusive), using the file's newline.</summary>
+    public string HeaderTextThroughDataMarker { get; private set; } = string.Empty;
+
+    /// <summary>Newline sequence detected in the source file (<c>\r\n</c> or <c>\n</c>).</summary>
+    public string DetectedNewLine { get; private set; } = "\n";
+
 
     /// <summary>
     /// 建立列名 -> 下标映射。
