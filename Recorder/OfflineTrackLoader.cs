@@ -8,7 +8,7 @@ namespace Chassis_Master_Test_Suite.Recorder;
 
 public sealed record LoadedOfflineTrack(string Path, string? Name,
     IReadOnlyList<VehicleSample> Samples, IReadOnlyList<string> Columns,
-    KmlTrack? Kml = null, bool RememberColor = true);
+    KmlTrack? Kml = null, bool RememberColor = true, OfflineCutSession? CutSession = null);
 
 public sealed record OfflineTrackLoadResult(
     IReadOnlyList<LoadedOfflineTrack> Tracks, SessionMetadata? Metadata = null,
@@ -33,35 +33,69 @@ public static class OfflineTrackLoader
         }
         if (ext is ".xcom" or ".ncom")
         {
-            var imported = ext == ".ncom" ? null : XcomImporter.ImportFile(path, cancellationToken);
-            var rawTracks = imported?.Tracks ?? new[] { XcomImporter.ImportNcomFile(path) };
+            if (ext == ".ncom")
+            {
+                var session = NcomTrackCutter.Load(path);
+                cancellationToken.ThrowIfCancellationRequested();
+                return new(new[]
+                {
+                    new LoadedOfflineTrack(
+                        path,
+                        Path.GetFileName(path),
+                        session.WorkingSamples.ToList(),
+                        session.Columns.ToList(),
+                        RememberColor: false,
+                        CutSession: session)
+                });
+            }
+
+            var imported = XcomImporter.ImportFile(path, cancellationToken);
             var tracks = new List<LoadedOfflineTrack>();
-            foreach (var track in rawTracks)
+            foreach (var track in imported.Tracks)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (track.Samples.Count == 0) continue;
-                var samples = Enrich(track.Samples);
-                var virtualPath = ext == ".ncom" ? path : $"{path}#{track.StreamSerial}-{track.Kind}";
-                tracks.Add(new(virtualPath, track.DisplayName, samples,
-                    Columns(track.ColumnNames, samples), RememberColor: false));
+                OfflineCutSession? cut = null;
+                try
+                {
+                    cut = XcomTrackCutter.Load(path, track.StreamSerial, track.Kind);
+                }
+                catch
+                {
+                    // Still show the track even if a cut session cannot be built.
+                    cut = null;
+                }
+
+                var samples = cut?.WorkingSamples.ToList() ?? Enrich(track.Samples).ToList();
+                var columns = cut?.Columns.ToList() ?? Columns(track.ColumnNames, samples);
+                var virtualPath = $"{path}#{track.StreamSerial}-{track.Kind}";
+                tracks.Add(new(virtualPath, track.DisplayName, samples, columns,
+                    RememberColor: false, CutSession: cut));
             }
-            return new(tracks, Warning: imported is not null && tracks.Count == 0
+            return new(tracks, Warning: tracks.Count == 0
                 ? $"XCOM has no usable samples:\n{path}\n\n{imported.Summary}" : null);
         }
-        var reader = new VboReader(path);
-        var data = reader.ReadAll();
-        if (data.Count == 0) return new(Array.Empty<LoadedOfflineTrack>());
-        if (reader.TreatTimestampsAsTimeOfDay && reader.FileCreatedLocal is DateTime created)
+
+        try
         {
-            var local = DateTime.SpecifyKind(created, DateTimeKind.Unspecified);
-            var offset = TimeZoneInfo.Local.GetUtcOffset(local);
-            data = VboTimestampSanitizer.ApplyFileCreatedDate(
-                data, new DateTimeOffset(local, offset)).ToList();
+            var prepared = VboTrackCutter.Load(path);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new(
+                new[]
+                {
+                    new LoadedOfflineTrack(
+                        path,
+                        null,
+                        prepared.Session.WorkingSamples.ToList(),
+                        prepared.Session.Columns.ToList(),
+                        CutSession: prepared.Session)
+                },
+                prepared.Metadata);
         }
-        var enriched = Enrich(data);
-        cancellationToken.ThrowIfCancellationRequested();
-        return new(new[] { new LoadedOfflineTrack(path, null, enriched, Columns(reader.Columns, enriched)) },
-            reader.SessionData.Count > 0 ? SessionMetadata.FromVboLines(reader.SessionData) : null);
+        catch (InvalidOperationException)
+        {
+            return new(Array.Empty<LoadedOfflineTrack>());
+        }
     }
 
     private static IReadOnlyList<VehicleSample> Enrich(IReadOnlyList<VehicleSample> samples) =>

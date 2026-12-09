@@ -230,6 +230,7 @@ public partial class MainWindow : Window
 
     /// <summary>KML working copies and independent cut marks, keyed by offline file id.</summary>
     private readonly Dictionary<Guid, KmlEditSession> _kmlEditSessions = new();
+    private readonly Dictionary<Guid, OfflineCutSession> _offlineCutSessions = new();
 
     /// <summary>Test Results 标注：最近一次 Compute 的 run 与对应样本。</summary>
     private IReadOnlyList<AnnotatedTestRun> _annotatedRuns = Array.Empty<AnnotatedTestRun>();
@@ -715,6 +716,8 @@ public partial class MainWindow : Window
                 isVisible: !_fileVisibilityMemory.TryGetValue(track.Path, out var visible) || visible);
             if (track.Kml is { } kml)
                 _kmlEditSessions[entry.Id] = new KmlEditSession(kml);
+            if (track.CutSession is { } cut)
+                _offlineCutSessions[entry.Id] = cut;
             total += track.Samples.Count;
         }
         return total;
@@ -858,7 +861,8 @@ public partial class MainWindow : Window
         {
             if (file.IsUnsavedCapture && !_isOfflineMode && !_historyOfflineMode) continue;
             var isSelected = file.Id == selectedId;
-            var isDirty = _kmlEditSessions.TryGetValue(file.Id, out var edit) && edit.IsDirty;
+            var isDirty = (_kmlEditSessions.TryGetValue(file.Id, out var edit) && edit.IsDirty)
+                || (_offlineCutSessions.TryGetValue(file.Id, out var cutEdit) && cutEdit.IsDirty);
 
             var chip = new Border
             {
@@ -1770,6 +1774,7 @@ public partial class MainWindow : Window
         if (!ConfirmDiscardCaptures(_offlineFiles.Files.Count(f => f.Id == id && f.IsUnsavedCapture)) || !ConfirmLeaveKmlEdit(id))
             return;
         _kmlEditSessions.Remove(id);
+        _offlineCutSessions.Remove(id);
         _offlineFiles.Remove(id);
         UpdatePendingCaptureCount();
         ApplyOfflineDataset();
@@ -1885,6 +1890,7 @@ public partial class MainWindow : Window
                 return;
         }
         _kmlEditSessions.Clear();
+        _offlineCutSessions.Clear();
         _offlineFiles.Clear();
         UpdatePendingCaptureCount();
         ApplyOfflineDataset();
@@ -2963,9 +2969,9 @@ public partial class MainWindow : Window
 
     private void AddKmlMarkButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!TryGetSelectedKmlEdit(out var entry, out var session))
+        if (!TryGetSelectedCutTarget(out var entry, out var kml, out var offline))
         {
-            ShowKmlSelectionRequired();
+            ShowCutSelectionRequired();
             return;
         }
 
@@ -2979,19 +2985,21 @@ public partial class MainWindow : Window
         }
 
         var index = FindNearestSampleIndex(entry.Samples, x);
-        session.AddMark(index);
+        if (kml is not null) kml.AddMark(index);
+        else offline!.AddMark(index);
         RefreshAllPlots(force: true);
         UpdateKmlEditUi();
     }
 
     private void RemoveKmlMarkButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!TryGetSelectedKmlEdit(out _, out var session))
+        if (!TryGetSelectedCutTarget(out _, out var kml, out var offline))
         {
-            ShowKmlSelectionRequired();
+            ShowCutSelectionRequired();
             return;
         }
-        if (!session.RemoveSelectedMark())
+        var removed = kml?.RemoveSelectedMark() ?? offline!.RemoveSelectedMark();
+        if (!removed)
         {
             MessageBox.Show(this,
                 Loc.Language == Loc.ZhCn ? "请先选择一个独立标记。" : "Select an independent mark first.",
@@ -3017,18 +3025,19 @@ public partial class MainWindow : Window
             !Enum.TryParse<KmlCutMode>(modeText, out var mode))
             return;
 
-        CutSelectedKml(mode);
+        CutSelectedTrack(mode);
     }
 
-    private void CutSelectedKml(KmlCutMode mode)
+    private void CutSelectedTrack(KmlCutMode mode)
     {
-        if (!TryGetSelectedKmlEdit(out var selected, out var session))
+        if (!TryGetSelectedCutTarget(out var selected, out var kml, out var offline))
         {
-            ShowKmlSelectionRequired();
+            ShowCutSelectionRequired();
             return;
         }
 
-        if (session.SelectedMarkId is null)
+        var hasMark = kml?.SelectedMarkId is not null || offline?.SelectedMarkId is not null;
+        if (!hasMark)
         {
             MessageBox.Show(this,
                 Loc.Language == Loc.ZhCn ? "请先添加或选择一个独立标记。" : "Add or select an independent mark first.",
@@ -3038,37 +3047,54 @@ public partial class MainWindow : Window
 
         try
         {
-            session.Cut(mode);
-            ApplyKmlWorkingTrack(selected, session);
+            if (kml is not null)
+            {
+                kml.Cut(mode);
+                ApplyKmlWorkingTrack(selected, kml);
+            }
+            else
+            {
+                offline!.Cut(mode);
+                ApplyOfflineWorkingTrack(selected, offline);
+            }
             SetSharedCursor(null, null);
             UpdateKmlEditUi();
         }
         catch (Exception ex)
         {
             MessageBox.Show(this,
-                (Loc.Language == Loc.ZhCn ? "无法裁剪 KML：\n" : "Could not cut KML:\n") + ex.Message,
+                (Loc.Language == Loc.ZhCn ? "无法裁剪：\n" : "Could not cut:\n") + ex.Message,
                 Loc.T("Curves.Cut"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
-    private void SaveKmlAsButton_Click(object sender, RoutedEventArgs e) => SaveSelectedKmlAs();
+    private void SaveKmlAsButton_Click(object sender, RoutedEventArgs e) => SaveSelectedTrackAs();
 
-    private bool SaveSelectedKmlAs()
+    private bool SaveSelectedTrackAs()
     {
-        if (!TryGetSelectedKmlEdit(out var selected, out _))
+        if (!TryGetSelectedCutTarget(out var selected, out _, out _))
         {
-            ShowKmlSelectionRequired();
+            ShowCutSelectionRequired();
             return false;
         }
-        return SaveKmlAs(selected.Id);
+        return SaveTrackAs(selected.Id);
     }
 
-    private bool SaveKmlAs(Guid entryId)
+    private bool SaveTrackAs(Guid entryId)
     {
         var entry = _offlineFiles.Files.FirstOrDefault(f => f.Id == entryId);
-        if (entry is null || !_kmlEditSessions.TryGetValue(entryId, out var session))
+        if (entry is null)
             return false;
 
+        if (_kmlEditSessions.TryGetValue(entryId, out var kml))
+            return SaveKmlAs(entry, kml);
+        if (_offlineCutSessions.TryGetValue(entryId, out var offline))
+            return SaveOfflineCutAs(entry, offline);
+        return false;
+    }
+
+    private bool SaveKmlAs(OfflineFileEntry entry, KmlEditSession session)
+    {
         var directory = Path.GetDirectoryName(entry.FilePath) ?? AppContext.BaseDirectory;
         var stem = Path.GetFileNameWithoutExtension(entry.FilePath);
         var dialog = new Microsoft.Win32.SaveFileDialog
@@ -3109,9 +3135,101 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool SaveOfflineCutAs(OfflineFileEntry entry, OfflineCutSession session)
+    {
+        var sourcePath = session.PhysicalSourcePath;
+        var directory = Path.GetDirectoryName(sourcePath) ?? AppContext.BaseDirectory;
+        var stem = Path.GetFileNameWithoutExtension(sourcePath);
+        var ext = session.Format switch
+        {
+            OfflineCutFormat.Vbo => ".vbo",
+            OfflineCutFormat.Ncom => ".ncom",
+            OfflineCutFormat.Xcom => ".xcom",
+            _ => Path.GetExtension(sourcePath)
+        };
+        var filter = session.Format switch
+        {
+            OfflineCutFormat.Vbo => "VBO files (*.vbo)|*.vbo",
+            OfflineCutFormat.Ncom => "NCOM files (*.ncom)|*.ncom",
+            OfflineCutFormat.Xcom => "XCOM files (*.xcom)|*.xcom",
+            _ => "All files (*.*)|*.*"
+        };
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = Loc.Language == Loc.ZhCn ? "另存裁剪后的文件" : "Save cut file as",
+            Filter = filter,
+            DefaultExt = ext,
+            AddExtension = true,
+            InitialDirectory = directory,
+            FileName = stem + "-edited" + ext
+        };
+        if (dialog.ShowDialog(this) != true)
+            return false;
+        if (string.Equals(Path.GetFullPath(dialog.FileName), Path.GetFullPath(sourcePath), StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(this,
+                Loc.Language == Loc.ZhCn ? "为保护原始文件，请选择新的文件名或保存位置。" : "Choose a new name or location to preserve the source file.",
+                Loc.T("Curves.SaveAs"), MessageBoxButton.OK, MessageBoxImage.Information);
+            return false;
+        }
+
+        try
+        {
+            switch (session.Format)
+            {
+                case OfflineCutFormat.Vbo:
+                    VboTrackCutter.Export(session, dialog.FileName);
+                    break;
+                case OfflineCutFormat.Ncom:
+                    NcomTrackCutter.Export(session, dialog.FileName);
+                    break;
+                case OfflineCutFormat.Xcom:
+                    XcomTrackCutter.Export(session, dialog.FileName);
+                    break;
+                default:
+                    throw new InvalidOperationException("Unsupported cut format.");
+            }
+
+            session.MarkSaved();
+            var newIdentity = session.Format == OfflineCutFormat.Xcom
+                ? $"{dialog.FileName}#{session.XcomSerial}-{session.XcomStreamKind}"
+                : dialog.FileName;
+            _offlineFiles.UpdateIdentity(entry.Id, newIdentity, entry.DisplayName);
+            // Reload cut session from the newly saved file so further edits keep working.
+            try
+            {
+                OfflineCutSession refreshed = session.Format switch
+                {
+                    OfflineCutFormat.Vbo => VboTrackCutter.Load(dialog.FileName).Session,
+                    OfflineCutFormat.Ncom => NcomTrackCutter.Load(dialog.FileName),
+                    OfflineCutFormat.Xcom => XcomTrackCutter.Load(dialog.FileName, session.XcomSerial, session.XcomStreamKind),
+                    _ => session
+                };
+                _offlineCutSessions[entry.Id] = refreshed;
+            }
+            catch
+            {
+                // Keep the in-memory session if reload fails.
+            }
+            RebuildOfflineFileChips();
+            UpdateKmlEditUi();
+            SaveSessionMemory();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                (Loc.Language == Loc.ZhCn ? "无法保存裁剪文件：\n" : "Could not save the cut file:\n") + ex.Message,
+                Loc.T("Curves.SaveAs"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+    }
+
     private bool ConfirmLeaveKmlEdit(Guid entryId)
     {
-        if (!_kmlEditSessions.TryGetValue(entryId, out var session) || !session.IsDirty)
+        var dirtyKml = _kmlEditSessions.TryGetValue(entryId, out var kml) && kml.IsDirty;
+        var dirtyOffline = _offlineCutSessions.TryGetValue(entryId, out var offline) && offline.IsDirty;
+        if (!dirtyKml && !dirtyOffline)
             return true;
 
         var entry = _offlineFiles.Files.FirstOrDefault(f => f.Id == entryId);
@@ -3126,19 +3244,35 @@ public partial class MainWindow : Window
         if (result == MessageBoxResult.Cancel)
             return false;
         if (result == MessageBoxResult.Yes)
-            return SaveKmlAs(entryId);
+            return SaveTrackAs(entryId);
 
         try
         {
-            var original = KmlTrackImporter.ImportFile(entry.FilePath);
-            session.Reset(original);
-            ApplyKmlWorkingTrack(entry, session);
+            if (dirtyKml)
+            {
+                var original = KmlTrackImporter.ImportFile(entry.FilePath);
+                kml!.Reset(original);
+                ApplyKmlWorkingTrack(entry, kml);
+                return true;
+            }
+
+            var reloaded = OfflineTrackLoader.Load(
+                offline!.Format == OfflineCutFormat.Xcom
+                    ? offline.PhysicalSourcePath
+                    : entry.FilePath.Contains('#') ? offline.PhysicalSourcePath : entry.FilePath);
+            var track = offline.Format == OfflineCutFormat.Xcom
+                ? reloaded.Tracks.FirstOrDefault(t => t.CutSession?.XcomSerial == offline.XcomSerial)
+                : reloaded.Tracks.FirstOrDefault();
+            if (track?.CutSession is null)
+                throw new InvalidOperationException("Could not reload the original cut session.");
+            _offlineCutSessions[entryId] = track.CutSession;
+            ApplyOfflineWorkingTrack(entry, track.CutSession);
             return true;
         }
         catch (Exception ex)
         {
             MessageBox.Show(this,
-                (Loc.Language == Loc.ZhCn ? "无法恢复原始 KML：\n" : "Could not restore the original KML:\n") + ex.Message,
+                (Loc.Language == Loc.ZhCn ? "无法恢复原始文件：\n" : "Could not restore the original file:\n") + ex.Message,
                 Loc.T("Curves.Modified"), MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
@@ -3151,6 +3285,30 @@ public partial class MainWindow : Window
             return true;
         entry = null!;
         session = null!;
+        return false;
+    }
+
+    private bool TryGetSelectedCutTarget(
+        out OfflineFileEntry entry,
+        out KmlEditSession? kml,
+        out OfflineCutSession? offline)
+    {
+        entry = _offlineFiles.Selected!;
+        kml = null;
+        offline = null;
+        if (entry is null)
+            return false;
+        if (_kmlEditSessions.TryGetValue(entry.Id, out var k))
+        {
+            kml = k;
+            return true;
+        }
+        if (_offlineCutSessions.TryGetValue(entry.Id, out var o))
+        {
+            offline = o;
+            return true;
+        }
+        entry = null!;
         return false;
     }
 
@@ -3178,6 +3336,20 @@ public partial class MainWindow : Window
         var columns = samples.Count > 0 ? samples[0].Channels.Keys.ToList() : new List<string>();
         _offlineFiles.UpdateData(entry.Id, samples, columns);
         ApplyOfflineDataset();
+        RefreshMeasuredOverlaysAfterCut();
+        SaveSessionMemory();
+    }
+
+    private void ApplyOfflineWorkingTrack(OfflineFileEntry entry, OfflineCutSession session)
+    {
+        _offlineFiles.UpdateData(entry.Id, session.WorkingSamples.ToList(), session.Columns.ToList());
+        ApplyOfflineDataset();
+        RefreshMeasuredOverlaysAfterCut();
+        SaveSessionMemory();
+    }
+
+    private void RefreshMeasuredOverlaysAfterCut()
+    {
         var measuredPlots = _plots.Where(p => p.SelectionX1 is not null && p.SelectionX2 is not null).ToList();
         if (measuredPlots.Count > 0)
         {
@@ -3189,17 +3361,21 @@ public partial class MainWindow : Window
                 plot.WpfPlot?.Refresh();
             }
         }
-        SaveSessionMemory();
     }
 
-    private void ShowKmlSelectionRequired() => MessageBox.Show(this,
-        Loc.Language == Loc.ZhCn ? "请先在文件列表中选中一个 KML 或 KMZ 轨迹。" : "Select a KML or KMZ track in the file list first.",
+    private void ShowCutSelectionRequired() => MessageBox.Show(this,
+        Loc.Language == Loc.ZhCn
+            ? "请先在文件列表中选中一个可裁剪轨迹（KML/KMZ、VBO、NCOM 或 XCOM）。"
+            : "Select a cuttable track (KML/KMZ, VBO, NCOM, or XCOM) in the file list first.",
         Loc.T("Curves.Cut"), MessageBoxButton.OK, MessageBoxImage.Information);
+
+    private void ShowKmlSelectionRequired() => ShowCutSelectionRequired();
 
     private void UpdateKmlEditUi()
     {
-        var hasSession = TryGetSelectedKmlEdit(out _, out var session);
-        var dirty = hasSession && session.IsDirty;
+        var hasSession = TryGetSelectedCutTarget(out _, out var kml, out var offline);
+        var dirty = (kml?.IsDirty ?? false) || (offline?.IsDirty ?? false);
+        var hasMark = kml?.SelectedMarkId is not null || offline?.SelectedMarkId is not null;
         if (KmlModifiedText is not null)
             KmlModifiedText.Visibility = dirty ? Visibility.Visible : Visibility.Collapsed;
         if (SaveKmlAsButton is not null)
@@ -3207,9 +3383,9 @@ public partial class MainWindow : Window
         if (AddKmlMarkButton is not null)
             AddKmlMarkButton.IsEnabled = hasSession;
         if (RemoveKmlMarkButton is not null)
-            RemoveKmlMarkButton.IsEnabled = hasSession && session.SelectedMarkId is not null;
+            RemoveKmlMarkButton.IsEnabled = hasSession && hasMark;
         if (CutKmlButton is not null)
-            CutKmlButton.IsEnabled = hasSession && session.SelectedMarkId is not null;
+            CutKmlButton.IsEnabled = hasSession && hasMark;
         RebuildOfflineFileChips();
     }
 
@@ -6195,26 +6371,29 @@ public partial class MainWindow : Window
 
     private void DrawKmlEditMarks(PlotDefinition plot, ScottPlot.Plot scottPlot)
     {
-        if (!TryGetSelectedKmlEdit(out var entry, out var session))
+        if (!TryGetSelectedCutTarget(out var entry, out var kml, out var offline))
             return;
         if (!entry.IsVisible)
             return;
 
         var xChannel = XAxisSelector.SelectedValue as string ?? ChannelIds.AxisTime;
-        foreach (var mark in session.Marks)
+        var marks = kml is not null
+            ? kml.Marks.Select(m => (m.Id, m.SampleIndex, Selected: kml.SelectedMarkId == m.Id))
+            : offline!.Marks.Select(m => (m.Id, m.SampleIndex, Selected: offline.SelectedMarkId == m.Id));
+        foreach (var mark in marks)
         {
             if (mark.SampleIndex < 0 || mark.SampleIndex >= entry.Samples.Count)
                 continue;
             var x = GetAxisValue(entry.Samples[mark.SampleIndex], xChannel);
-            var selected = session.SelectedMarkId == mark.Id;
             var line = scottPlot.Add.VerticalLine(x);
-            line.LineColor = selected
+            line.LineColor = mark.Selected
                 ? ThemeBrushes.ScottPlot("AccentBrush")
                 : ThemeBrushes.ScottPlot("TextSecondary");
-            line.LineWidth = selected ? 3f : 1.5f;
-            line.LinePattern = selected ? ScottPlot.LinePattern.Solid : ScottPlot.LinePattern.Dashed;
+            line.LineWidth = mark.Selected ? 3f : 1.5f;
+            line.LinePattern = mark.Selected ? ScottPlot.LinePattern.Solid : ScottPlot.LinePattern.Dashed;
         }
     }
+
 
 
     private void DrawGateLinesOnPlot(PlotDefinition plot, ScottPlot.Plot scottPlot)
@@ -6335,15 +6514,21 @@ public partial class MainWindow : Window
         out double selectedX)
     {
         selectedX = 0;
-        if (!TryGetSelectedKmlEdit(out var entry, out var session) || session.Marks.Count == 0)
+        if (!TryGetSelectedCutTarget(out var entry, out var kml, out var offline))
+            return false;
+        var markCount = kml?.Marks.Count ?? offline!.Marks.Count;
+        if (markCount == 0)
             return false;
 
         var xChannel = XAxisSelector.SelectedValue as string ?? ChannelIds.AxisTime;
         var limits = wpfPlot.Plot.Axes.GetLimits();
         var tolerance = Math.Abs(limits.Right - limits.Left) * 8 / Math.Max(1, wpfPlot.ActualWidth);
-        KmlEditMark? nearest = null;
+        Guid? nearestId = null;
         var nearestDistance = double.PositiveInfinity;
-        foreach (var mark in session.Marks)
+        var marks = kml is not null
+            ? kml.Marks.Select(m => (m.Id, m.SampleIndex))
+            : offline!.Marks.Select(m => (m.Id, m.SampleIndex));
+        foreach (var mark in marks)
         {
             if (mark.SampleIndex < 0 || mark.SampleIndex >= entry.Samples.Count)
                 continue;
@@ -6351,18 +6536,20 @@ public partial class MainWindow : Window
             var distance = Math.Abs(markX - clickX);
             if (distance < nearestDistance)
             {
-                nearest = mark;
+                nearestId = mark.Id;
                 nearestDistance = distance;
                 selectedX = markX;
             }
         }
 
-        if (nearest is null || nearestDistance > tolerance)
+        if (nearestId is null || nearestDistance > tolerance)
             return false;
-        session.SelectMark(nearest.Id);
+        if (kml is not null) kml.SelectMark(nearestId.Value);
+        else offline!.SelectMark(nearestId.Value);
         UpdateKmlEditUi();
         return true;
     }
+
 
 
     private static void RemovePlotOverlays(ScottPlot.Plot scottPlot)
