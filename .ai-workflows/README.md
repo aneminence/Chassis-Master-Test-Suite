@@ -1,69 +1,13 @@
-﻿# CMTS `.ai-workflows` — AI 工作流资料库
+# Windows 验证与产品资料
 
-本目录只放在 **CMTS 仓库里**，给 Grok Bot / 其他 Agent **按需阅读**。  
-**没有**安装到任何 Agent 的全局配置，也 **没有** ECC 插件或自动 Hook。
+Git 输入约束由 [仓库检查](../tools/check_repository.py) 执行。[持续集成](../.github/workflows/verify.yml) 运行该检查和业务单测。涉及 WPF 的合入候选用解决方案 Release 构建和渲染测试验证。自动化检查的结果按本轮实际运行记录。
 
-用大白话说：这里是「说明书书架」。Agent 改代码前/后应打开对应说明书，而不是整库抄一遍。
+| 改动 | 需要实窗核对时的入口 |
+|---|---|
+| VBO / GSpot 解析 | 导入代表样例，比较 Dashboard 速度、定位和 TrackMap 轨迹 |
+| KML / 轨迹恢复 | 加载后核对地图，触及恢复逻辑时重开会话 |
+| 地图投影、跟随或图层 | 选受影响的路线，检查缩放、平移、跨图层和无效点处理 |
+| 数据曲线、X 同步 | 多图缩放后核对时间和对齐 |
+| 在线连接 | 核对授权的源、断线重连和通道，环境欠缺记待验收 |
 
-## 两类资料（不要混）
-
-| 文件夹 | 是什么 | 谁写的 |
-|--------|--------|--------|
-| `custom/` | 专为 CMTS（WPF、VBO、TrackMap、本机 F5）写的短清单 | 本仓库 |
-| `product-management/` | 产品需求流程、优先级、PRD 模板（与工程 QC **互不覆盖**） | 本仓库原创 |
-| `skills/` `agents/` `rules/` | 从开源项目 [ECC](https://github.com/affaan-m/ECC) **挑选**拷贝的原文 | ECC（MIT） |
-
-出处与许可证见 `SOURCE.md`、`LICENSE`。
-
-同名主题（如 verification-loop、csharp-testing）可能 **两边都有**：
-
-- 做 **CMTS 日常编译 / 测试 / F5**：优先 `custom/`
-- 需要更通用的 TDD / 安全审查写法：再 Read `skills/` 里对应官方稿
-
-## 目录树
-
-```
-.ai-workflows/
-  README.md                 ← 本索引
-  SOURCE.md                 ← ECC 来源 commit / MIT
-  LICENSE                   ← ECC MIT 许可证副本
-  custom/                   ← CMTS 自制工程清单
-    code-review/SKILL.md
-    verification-loop/SKILL.md
-    csharp-testing/SKILL.md
-    cmts-gnss-imu.md        ← GNSS/IMU 占位，暂无编造内容
-  product-management/       ← 产品管理（原创规范+模板；见该目录 README）
-  skills/                   ← 精选官方技能
-    security-review/
-    tdd-workflow/
-    verification-loop/
-    csharp-testing/
-    coding-standards/
-    change-impact/
-  agents/                   ← 精选官方角色说明
-    code-reviewer.md
-    architect.md
-    csharp-reviewer.md
-  rules/                    ← 精选规则（common + csharp）
-    common/
-    csharp/
-```
-
-## 什么时候读什么
-
-| 时机 | 先读 |
-|------|------|
-| 开工前（理解仓库规矩） | 仓库根目录 `AGENTS.md` |
-| 新功能 / 需求 / PRD / 优先级 | `product-management/README.md` → `process.md`；正文在 `docs/product/` |
-| 写/改单元测试 | `custom/csharp-testing/SKILL.md`（需要通用 C# 测试建议时再读 `skills/csharp-testing/`） |
-| 改完准备提交 | `custom/code-review/SKILL.md`；可选 `agents/code-reviewer.md` / `skills/security-review/` |
-| 声称完成前 | `custom/verification-loop/SKILL.md`（必跑编译+测试；**未跑的测试不得声称通过**） |
-| 大改架构 | `agents/architect.md`；影响面可用 `skills/change-impact/` |
-| 先测后写习惯 | `skills/tdd-workflow/`（与 CMTS custom 验证清单互补） |
-
-## 不要做的事
-
-- 不要把整个 ECC 仓库拷进 CMTS
-- 不要改 Agent 全局配置来「安装 ECC」
-- 不要在未确认时改无关业务代码
-- 不要把本目录的扩展与 `MainWindow` / 解析器等业务改动混在同一提交（除非用户要求）
+[产品流程和模板](product-management/README.md) · [历史来源](SOURCE.md) · [许可证](LICENSE)

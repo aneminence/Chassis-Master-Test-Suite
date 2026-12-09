@@ -8,7 +8,9 @@
   Full ECC language packs (Laravel, Django, Go, …) were **not** copied.
 - Files under `.ai-workflows/custom/` are **CMTS-written**, not from ECC.
 
-## Upstream paths (at that commit)
+## Historical paths
+
+The copied agent material is recorded in repository history. The license and upstream revision remain available for attribution.
 
 ### skills/
 - skills/security-review/ (+ cloud-infrastructure-security.md)
