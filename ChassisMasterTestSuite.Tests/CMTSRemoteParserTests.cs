@@ -491,6 +491,7 @@ public class CMTSRemoteParserTests
     [InlineData("9223372036854775808")]
     [InlineData("-9223372036854775809")]
     [InlineData("1e400")]
+    [InlineData("\"1700000000123\\u0000\"")]
     public void Sample_DoesNotUseLossyOrSynthesizedMilliseconds(string value)
     {
         var missingMeasure = MapSamplePayload($$"""

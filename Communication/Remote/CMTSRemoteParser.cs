@@ -793,8 +793,8 @@ public static class CMTSRemoteParser
     {
         if (element.ValueKind == JsonValueKind.Number)
             return element.TryGetInt64(out milliseconds);
-        if (element.ValueKind == JsonValueKind.String)
-            return long.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out milliseconds);
+        if (element.ValueKind == JsonValueKind.String && element.GetString() is string text && !text.Contains('\0'))
+            return long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out milliseconds);
 
         milliseconds = 0;
         return false;
