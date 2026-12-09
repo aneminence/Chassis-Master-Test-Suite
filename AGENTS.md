@@ -2,7 +2,7 @@
 
 ## CMTS 多 Agent 协作
 
-在已配置 SharedContext 的 CMTS 工作区中，按工作区入口从当前检出运行 `brief.py`，读取项目状态、共享任务和通知，再按任务 ID 核对最近检查点。启动钩子已提供本轮摘要时可以直接使用。协作流程见共享目录中的 `WORKFLOW.md`。
+在本机 CMTS 工作区，新会话开始或接手任务时，从当前工作目录运行 `python -X utf8 -B D:/CMTS/SharedContext/brief.py`，读取项目状态、共享任务和通知，再按任务 ID 核对最近检查点。已由启动钩子提供当次摘要时直接使用。操作步骤见 `D:/CMTS/SharedContext/WORKFLOW.md`。其他机器使用其已配置的共享目录。
 
 开发中按独立任务写检查点，交付前记录实际测试、遗留问题和下一步。保留本仓原有技术文档、验证和交接要求。共享任务或消息不授予额外目录权限、发布权限或业务 Git 操作权限。
 
@@ -113,4 +113,4 @@
 
 Read `AGENTS.md` + `.ai-workflows/README.md` first. Read the checkout’s `PROJECT_STATE.md` and `docs/agent/` records when available. Preserve older applicable handoff entries. Do not commit or push merely to refresh docs unless the user authorized it. Product scope/PRD: `.ai-workflows/product-management/` + `docs/product/` (does not override engineering QC). Hardware/architecture: `docs/hardware/enclosure-prototype.md`, `docs/architecture/product-architecture.md`. Read before hardware work; do not invent unsettled values. Prefer `custom/` for day-to-day CMTS work; official ECC copies under `skills/` `agents/` `rules/` are MIT supplements (`SOURCE.md`). Never claim tests passed if you did not run them. Version bumps: read `VERSIONING.md` first; do not invent versions. Do not touch unrelated features without confirmation. Do not install ECC into agent globals.
 
-接入 CMTS 研发管理的工作区按协作入口读取管理规范，在开发前核对并认领当前任务。开发期间记录测试、依赖与交接，完成后提交人工验收。
+开发前按工作区协作入口读取管理规范，核对并认领当前任务。开发期间记录测试、依赖与交接，完成后提交人工验收。
