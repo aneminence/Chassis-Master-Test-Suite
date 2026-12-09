@@ -21,7 +21,7 @@
 
 **硬件与架构**：样机外壳 / 加工工艺见 `docs/hardware/`（入口 `enclosure-prototype.md`）；整体产品与技术架构见 `docs/architecture/`（入口 `product-architecture.md`）。硬件相关开发前须 Read；未确认项不得擅自补全为定值。
 
-**项目状态与交接（跨 Agent 持久化）**。已有本地记录的检出在根目录 `PROJECT_STATE.md` 维护当前状态，并在 `docs/agent/` 维护变更记录、架构、交接和已知问题。新交接应引用并保留仍有效的旧资料。以实际代码、测试和项目记录核实当前状态。
+**项目状态与交接（跨 Agent 持久化）**：根目录 `PROJECT_STATE.md` 只记当前有效状态；`docs/agent/` 下维护 `CHANGELOG.md`、`ARCHITECTURE.md`、`HANDOFF.md`、`KNOWN_ISSUES.md`。已有交接稿（如 `docs/GROKBOT_HANDOFF_*.md`）继续保留，新交接写入 `docs/agent/HANDOFF.md` 并引用旧稿，不得覆盖抹去有效内容。本地文件是项目进度的主要事实来源，不得只靠聊天记忆。
 
 ```
 .ai-workflows/
@@ -36,7 +36,7 @@
 
 ## 开工五步（每次新任务）
 
-1. **Read** 本文件（`AGENTS.md`）与 `.ai-workflows/README.md`。有本地 `PROJECT_STATE.md` 和 `docs/agent/HANDOFF.md` 时读取这些记录，按需再查架构和已知问题。然后检查当前 Git 分支、工作区修改和最近提交，并以实际代码与测试为准；文档与代码不一致时先核实代码并报告差异。
+1. **Read** 本文件（`AGENTS.md`）、`.ai-workflows/README.md`、`PROJECT_STATE.md` 与 `docs/agent/HANDOFF.md`；按需再读 `docs/agent/ARCHITECTURE.md` 与 `docs/agent/KNOWN_ISSUES.md`。然后检查当前 Git 分支、工作区修改和最近提交，并以实际代码与测试为准；文档与代码不一致时先核实代码并报告差异。
 2. **看清任务范围**：只做用户点名的事；无关功能先问再动。若属新功能/跨模块，先确认是否已按 `.ai-workflows/product-management/process.md` 评估（小 Bug 可豁免 PRD）。
 3. **按需打开技能**：写测试 → `custom/csharp-testing`；收工验证 → `custom/verification-loop`；审查 → `custom/code-review`；架构/安全再读 `agents/` 或 `skills/`。
 4. **在正确分支上改**：从最新 `main` 拉功能分支；PowerShell **禁止**用 `&&` 串命令。
@@ -54,7 +54,7 @@
 1. **编译与测试**：严格按 `.ai-workflows/custom/verification-loop/SKILL.md`。  
    - 跑过的写结果；**没跑的不要声称通过**。
 2. **审查**：按 `.ai-workflows/custom/code-review/SKILL.md`；需要时再读 `agents/code-reviewer.md` / `skills/security-review/`。
-3. **汇报**：修改文件、测试结果、剩余风险、未做事项；需用户确认的决策单独列出。已有本地项目记录时，独立功能、Bug 修复或重要重构完成后按「项目文档维护」更新 `docs/agent/CHANGELOG.md`、`PROJECT_STATE.md`、`docs/agent/HANDOFF.md`（架构/问题有变化时同步 `ARCHITECTURE.md` / `KNOWN_ISSUES.md`），并在最终回复中说明文档是否成功更新。未运行的检查不得写成已通过。
+3. **汇报**：修改文件、测试结果、剩余风险、未做事项；需用户确认的决策单独列出。独立功能、Bug 修复或重要重构完成后，还须按「项目文档维护」更新 `docs/agent/CHANGELOG.md`、`PROJECT_STATE.md`、`docs/agent/HANDOFF.md`（架构/问题有变化时同步 `ARCHITECTURE.md` / `KNOWN_ISSUES.md`），并在最终回复中说明文档是否成功更新。未运行的检查不得写成已通过。
 4. **不得因为更新文档而擅自提交、合并或推送**，除非用户已明确授权。
 
 ## 硬性约束
@@ -77,7 +77,7 @@
 
 ## 项目文档维护
 
-在维护本地项目记录的检出中使用以下文件。工作流、产品和架构资料继续使用各自原有目录。
+在本仓库维护以下状态文件（与 `.ai-workflows/`、`docs/product/`、`docs/architecture/` 并存，不互相覆盖）：
 
 | 文件 | 作用 |
 |------|------|
@@ -111,6 +111,6 @@
 
 ## English (short)
 
-Read `AGENTS.md` + `.ai-workflows/README.md` first. Read the checkout’s `PROJECT_STATE.md` and `docs/agent/` records when available. Preserve older applicable handoff entries. Do not commit or push merely to refresh docs unless the user authorized it. Product scope/PRD: `.ai-workflows/product-management/` + `docs/product/` (does not override engineering QC). Hardware/architecture: `docs/hardware/enclosure-prototype.md`, `docs/architecture/product-architecture.md`. Read before hardware work; do not invent unsettled values. Prefer `custom/` for day-to-day CMTS work; official ECC copies under `skills/` `agents/` `rules/` are MIT supplements (`SOURCE.md`). Never claim tests passed if you did not run them. Version bumps: read `VERSIONING.md` first; do not invent versions. Do not touch unrelated features without confirmation. Do not install ECC into agent globals.
+Read `AGENTS.md` + `.ai-workflows/README.md` first. Project state lives in `PROJECT_STATE.md` and `docs/agent/` (CHANGELOG, ARCHITECTURE, HANDOFF, KNOWN_ISSUES); do not overwrite older valid handoff files. Do not commit or push merely to refresh docs unless the user authorized it. Product scope/PRD: `.ai-workflows/product-management/` + `docs/product/` (does not override engineering QC). Hardware/architecture: `docs/hardware/enclosure-prototype.md`, `docs/architecture/product-architecture.md`. Read before hardware work; do not invent unsettled values. Prefer `custom/` for day-to-day CMTS work; official ECC copies under `skills/` `agents/` `rules/` are MIT supplements (`SOURCE.md`). Never claim tests passed if you did not run them. Version bumps: read `VERSIONING.md` first; do not invent versions. Do not touch unrelated features without confirmation. Do not install ECC into agent globals.
 
 开发前按工作区协作入口读取管理规范，核对并认领当前任务。开发期间记录测试、依赖与交接，完成后提交人工验收。
