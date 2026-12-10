@@ -125,32 +125,39 @@ public class SimulatorTelemetryImporterTests
     }
 
     [Fact]
-    public void Import_EmptyPadRun_NoGeo_AndScratchCsvWithoutManifest()
+    public void Import_EmptyPadRun_NoGeo_AndCsvWithoutManifest()
     {
-        var pad = Path.Combine(
-            @"D:\CMTS\CMTS-Simulator\runs",
-            "2026-12-09_23-21-32_低速转向广场_Ferrari-SF-26",
-            "telemetry.csv");
-        if (File.Exists(pad))
+        var directory = Directory.CreateTempSubdirectory();
+        var csv = Path.Combine(directory.FullName, "telemetry.csv");
+        var manifest = Path.Combine(directory.FullName, "manifest.json");
+        try
         {
-            var padResult = OfflineTrackLoader.Load(pad);
-            var padTrack = Assert.Single(padResult.Tracks);
-            Assert.Equal(ChannelIds.ElapsedTest, padTrack.PreferredXAxis);
-            Assert.Empty(padTrack.Samples);
-            Assert.False(string.IsNullOrWhiteSpace(padResult.Warning));
-            Assert.Contains("gnssReference", padResult.Warning!, StringComparison.OrdinalIgnoreCase);
-        }
+            var fixture = Fixture("mini-telemetry.csv");
+            File.WriteAllText(csv, File.ReadLines(fixture).First() + Environment.NewLine);
+            File.Copy(Fixture("nogeo", "manifest.json"), manifest);
+            var pad = OfflineTrackLoader.Load(csv);
+            var empty = Assert.Single(pad.Tracks);
+            Assert.Equal(ChannelIds.ElapsedTest, empty.PreferredXAxis);
+            Assert.Empty(empty.Samples);
+            Assert.Contains("gnssReference", pad.Warning ?? "", StringComparison.OrdinalIgnoreCase);
 
-        var noManifest = @"D:\CMTS\CMTS-Win\.scratch\issue-106-sim-telemetry\telemetry-no-manifest.csv";
-        Assert.True(File.Exists(noManifest));
-        var loaded = OfflineTrackLoader.Load(noManifest);
-        var track = Assert.Single(loaded.Tracks);
-        Assert.Equal(3, track.Samples.Count);
-        Assert.All(track.Samples, s =>
+            File.Delete(manifest);
+            File.Copy(fixture, csv, overwrite: true);
+            var loaded = OfflineTrackLoader.Load(csv);
+            var track = Assert.Single(loaded.Tracks);
+            Assert.Equal(3, track.Samples.Count);
+            Assert.All(track.Samples, s =>
+            {
+                Assert.True(double.IsNaN(s.Latitude));
+                Assert.True(double.IsNaN(s.Longitude));
+            });
+            Assert.Contains("manifest.json", loaded.Warning ?? "", StringComparison.OrdinalIgnoreCase);
+        }
+        finally
         {
-            Assert.True(double.IsNaN(s.Latitude));
-            Assert.True(double.IsNaN(s.Longitude));
-        });
-        Assert.Contains("manifest.json", loaded.Warning ?? "", StringComparison.OrdinalIgnoreCase);
+            File.Delete(csv);
+            File.Delete(manifest);
+            directory.Delete();
+        }
     }
 }
