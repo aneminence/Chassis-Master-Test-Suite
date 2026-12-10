@@ -19,7 +19,6 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Check repository inputs
-        run: python -B tools/check_repository.py
-      - name: Run logic and protocol tests
-        run: dotnet test ChassisMasterTestSuite.Tests/ChassisMasterTestSuite.Tests.csproj -c Release --nologo
+      - name: Build and verify the shared Release output
+        shell: pwsh
+        run: ./scripts/Verify.ps1

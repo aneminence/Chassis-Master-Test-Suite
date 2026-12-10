@@ -697,7 +697,7 @@ public partial class MainWindow : Window
 
     private int CommitOfflineTrack(OfflineTrackLoadResult loaded)
     {
-        if (loaded.Warning is { } warning)
+        if (!_restoringSession && loaded.Warning is { } warning)
             MessageBox.Show(this, warning, "Offline import", MessageBoxButton.OK, MessageBoxImage.Warning);
         if (!_isOfflineMode && !_historyOfflineMode && loaded.Tracks.Count > 0)
         {
@@ -717,6 +717,7 @@ public partial class MainWindow : Window
                 track.RememberColor ? ResolvePreferredFileColor(track.Path) : null,
                 isVisible: !_fileVisibilityMemory.TryGetValue(track.Path, out var visible) || visible,
                 preferredXAxis: track.PreferredXAxis);
+            entry.ImportWarning = loaded.Warning;
             if (!string.IsNullOrWhiteSpace(track.PreferredXAxis))
                 _pendingPreferredXAxis = track.PreferredXAxis;
             if (track.Kml is { } kml)
@@ -908,6 +909,14 @@ public partial class MainWindow : Window
             chip.MouseLeftButtonUp += OfflineFileChip_Click;
 
             var row = new StackPanel { Orientation = Orientation.Horizontal };
+
+            if (file.ImportWarning is { } warning)
+            {
+                chip.ToolTip += "\n\n" + warning;
+                var indicator = new TextBlock { Text = "⚠ ", ToolTip = warning };
+                System.Windows.Automation.AutomationProperties.SetHelpText(indicator, warning);
+                row.Children.Add(indicator);
+            }
 
             var visibility = new Button
             {
