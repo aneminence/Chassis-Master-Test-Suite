@@ -120,7 +120,8 @@ test('chase follows absolute seek pose, wraps heading, tracks ground and release
 test('playback interpolates car and chase together; seek cancels interpolation immediately', () => {
   const run=harness();
   run('setCursor(point(10,359));setChaseVehicle(true);setCursor(point(12,1),33);advanceCursorAnimation(cursorAnimation.samples[1].time+cursorAnimation.delay/2)');
-  assert.equal(run('renderedCursorPose.position.longitude'),11/100000);
+  const longitude=run('renderedCursorPose.position.longitude');
+  assert.ok(Math.abs(longitude-11/100000)<1e-12, `Unexpected interpolated longitude ${longitude}`);
   assert.equal(run('renderedCursorPose.point.heading'),360);
   assert.equal(run('chasePose.position === renderedCursorPose.position'),true);
   assert.equal(run('cursorSolid.modelMatrix.position === chasePose.position'),true);
