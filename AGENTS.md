@@ -114,3 +114,13 @@
 Read `AGENTS.md` + `.ai-workflows/README.md` first. Read the checkout’s `PROJECT_STATE.md` and `docs/agent/` records when available. Preserve older applicable handoff entries. Do not commit or push merely to refresh docs unless the user authorized it. Product scope/PRD: `.ai-workflows/product-management/` + `docs/product/` (does not override engineering QC). Hardware/architecture: `docs/hardware/enclosure-prototype.md`, `docs/architecture/product-architecture.md`. Read before hardware work; do not invent unsettled values. Prefer `custom/` for day-to-day CMTS work; official ECC copies under `skills/` `agents/` `rules/` are MIT supplements (`SOURCE.md`). Never claim tests passed if you did not run them. Version bumps: read `VERSIONING.md` first; do not invent versions. Do not touch unrelated features without confirmation. Do not install ECC into agent globals.
 
 接入 CMTS 研发管理的工作区按协作入口读取管理规范，在开发前核对并认领当前任务。开发期间记录测试、依赖与交接，完成后提交人工验收。
+
+## 共享构建与存储
+
+日常运行、调试验收和 CI 共用同一检出的 MSBuild 输出。运行 `rebuild.cmd` 增量构建 Release，运行 `scripts/Verify.ps1` 在同一份 Release 上执行逻辑、WPF 和地图测试。手动调试可使用原生 `bin/Debug`。需要重编译时传入 `-Rebuild`。
+
+禁止为日常任务向 `.artifacts`、`.scratch` 或其他工作树全量复制 `bin`、`obj`、NuGet 依赖或应用资产。同一版本直接引用程序路径；不同代码版本各自编译变更，复用 NuGet 缓存。如工具要求独立目录，Windows 用 Junction 挂载只读共享目录。主线日常入口以主仓 Release 为准。
+
+日常验证只滚动保存最近两次成功记录（`.artifacts/verification/shared-release/`），记录提交、程序集哈希和入口。实机原始数据与待人工验收证据按任务登记。只有显式对外发版才执行自包含发布，现有标签工作流生成对应版本的 ZIP 和校验和。
+
+清理旧构建前逐项检查 `Recordings/`、用户配置和在用快捷方式。Windows 会把 VBO 写入运行程序旁的 `Recordings/`，即使它位于 `bin/Debug/` 也要按实采资料处理。

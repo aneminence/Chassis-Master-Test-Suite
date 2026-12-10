@@ -29,6 +29,7 @@ public sealed class OfflineFileEntry
 
     /// <summary>Optional default X axis for this file (e.g. simulator elapsed).</summary>
     public string? PreferredXAxis { get; set; }
+    public string? ImportWarning { get; set; }
 }
 
 /// <summary>

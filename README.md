@@ -330,7 +330,7 @@ dotnet build "Chassis Master Test Suite.sln"
 dotnet run --project "Chassis Master Test Suite.csproj"
 ```
 
-或在 Visual Studio 中 **F5**。建议日常从 `bin\Release\net10.0-windows\` 启动已发布副本，避免 Debug 被占用。
+也可在 Visual Studio 中按 **F5** 调试。日常运行先用 `rebuild.cmd` 增量构建，再打开 `bin\Release\net10.0-windows10.0.17763.0\Chassis Master Test Suite.exe`。完整验证运行 `scripts\Verify.ps1`，测试直接使用本次 Release 输出。
 
 ### 一键重建 `rebuild.cmd`
 
@@ -402,7 +402,7 @@ UDP 仅在手动选择时监听端口；Simulator 不再依赖网络端口。
 左侧 Remote Rec 落在电脑上的文件名：
 
 ```text
-bin\Debug\net10.0-windows\Recordings\CMTS_yyyyMMdd_HHmmss_{名称}_{设备Id}.vbo
+Recordings\CMTS_yyyyMMdd_HHmmss_{名称}_{设备Id}.vbo
 ```
 
 名称与设备 Id 相同时省略重复段；重名则加 `_2` 后缀。录制中新连接的设备会立即新开一份；断开或闪断重连会结束当前文件，恢复后再开新文件，不追加到旧文件。
@@ -410,10 +410,10 @@ bin\Debug\net10.0-windows\Recordings\CMTS_yyyyMMdd_HHmmss_{名称}_{设备Id}.vb
 右侧单文件默认：
 
 ```text
-bin\Debug\net10.0-windows\Recordings\CMTS_yyyyMMdd_HHmmss.vbo
+Recordings\CMTS_yyyyMMdd_HHmmss.vbo
 ```
 
-两套可以同时开：焦点车会同时出现在左侧对应文件和右侧那份单流文件里。
+`Recordings` 位于当前运行的程序旁。使用日常 Release 时，完整目录为 `bin\Release\net10.0-windows10.0.17763.0\Recordings\`。两套录制可以同时开启，焦点车会同时出现在左侧对应文件和右侧的单流文件里。
 
 ### 6. Offline / Load：打开 VBO / KML / KMZ / XCOM / NCOM
 

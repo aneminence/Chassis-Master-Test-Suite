@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- The routine verifier runs these tests beside the WPF assembly and its native runtimes. -->
+    <BaseOutputPath Condition="'$(CmtsSharedRelease)' == 'true' and '$(Configuration)' == 'Release'">$(MSBuildThisFileDirectory)../../bin/</BaseOutputPath>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Chassis Master Test Suite.csproj" />

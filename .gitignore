@@ -140,3 +140,8 @@ samples/
 test-*.txt
 testdiag*.txt
 
+# Local work and verification output
+/.scratch/
+/.artifacts/
+/.worktrees/
+.env
