@@ -105,6 +105,9 @@
     <Compile Include="..\Recorder\VboTimestampSanitizer.cs" Link="Linked\Recorder\VboTimestampSanitizer.cs" />
     <Compile Include="..\Recorder\VboRecorder.cs" Link="Linked\Recorder\VboRecorder.cs" />
     <Compile Include="..\Recorder\OfflineTrackLoader.cs" Link="Linked\Recorder\OfflineTrackLoader.cs" />
+    <Compile Include="..\Recorder\SimulatorTelemetryImporter.cs" Link="Linked\Recorder\SimulatorTelemetryImporter.cs" />
+    <Compile Include="..\Recorder\Simulator\SimulatorLocalFrame.cs" Link="Linked\Recorder\Simulator\SimulatorLocalFrame.cs" />
+    <Compile Include="..\Recorder\Simulator\SimulatorGnssCoordinateTransform.cs" Link="Linked\Recorder\Simulator\SimulatorGnssCoordinateTransform.cs" />
     <Compile Include="..\Recorder\OxTS\XcomContainerReader.cs" Link="Linked\Recorder\OxTS\XcomContainerReader.cs" />
     <Compile Include="..\Recorder\OxTS\NcomDecoder.cs" Link="Linked\Recorder\OxTS\NcomDecoder.cs" />
     <Compile Include="..\Recorder\OxTS\NcomTime.cs" Link="Linked\Recorder\OxTS\NcomTime.cs" />
@@ -122,6 +125,18 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Update="Fixtures\gspot-g4-mini.vbo">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="Fixtures\simulator\mini-telemetry.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="Fixtures\simulator\manifest.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="Fixtures\simulator\nogeo\telemetry.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="Fixtures\simulator\nogeo\manifest.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Update="Fixtures\oxts\mobile-015.xcom">

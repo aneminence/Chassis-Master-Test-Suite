@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "source": "simulation",
+  "identity": { "groundLabel": "Pad", "vehicleLabel": "Fixture Car" },
+  "telemetryFile": "telemetry.csv",
+  "sensor": { "version": 1, "originLatDeg": 31, "originLonDeg": 121, "originEllipsoidM": 12 },
+  "ground": { "name": "Pad" }
+}
