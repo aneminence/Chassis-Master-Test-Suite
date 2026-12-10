@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 2,
+  "source": "simulation",
+  "startUtc": "2026-12-09T15:23:36.236316+00:00",
+  "epoch": "2026-12-09T15:23:36.2292168+00:00",
+  "identity": {
+    "groundLabel": "Fixture Track",
+    "vehicleLabel": "Fixture Car"
+  },
+  "telemetryFile": "mini-telemetry.csv",
+  "sensor": { "version": 1, "originLatDeg": 31, "originLonDeg": 121, "originEllipsoidM": 12 },
+  "ground": {
+    "name": "Fixture Track",
+    "gnssReference": {
+      "datum": "WGS-84",
+      "ref_latitude_deg": 33.229585585,
+      "ref_longitude_deg": 120.620946323,
+      "ref_altitude_m": 14.5,
+      "model_to_true_north_deg": 0.13862,
+      "scale_factor": 1
+    }
+  }
+}

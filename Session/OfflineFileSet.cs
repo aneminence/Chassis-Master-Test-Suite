@@ -26,6 +26,9 @@ public sealed class OfflineFileEntry
 
     /// <summary>是否绘制轨迹/曲线；与选中状态和样本数据无关。</summary>
     public bool IsVisible { get; set; } = true;
+
+    /// <summary>Optional default X axis for this file (e.g. simulator elapsed).</summary>
+    public string? PreferredXAxis { get; set; }
 }
 
 /// <summary>
@@ -89,7 +92,8 @@ public sealed class OfflineFileSet
         IReadOnlyList<string> columnNames,
         string? displayName = null,
         string? preferredColorHex = null,
-        bool isVisible = true)
+        bool isVisible = true,
+        string? preferredXAxis = null)
     {
         var color = NormalizeColor(preferredColorHex)
             ?? Palette[_colorIndex % Palette.Length];
@@ -106,7 +110,8 @@ public sealed class OfflineFileSet
             Samples = samples,
             ColumnNames = columnNames,
             ColorHex = color,
-            IsVisible = isVisible
+            IsVisible = isVisible,
+            PreferredXAxis = preferredXAxis
         };
 
         _files.Add(entry);

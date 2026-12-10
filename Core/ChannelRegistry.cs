@@ -305,6 +305,26 @@ public sealed class ChannelRegistry
         Add(ChannelIds.Latitude, "Latitude", "deg");
         Add(ChannelIds.Longitude, "Longitude", "deg");
         Add(ChannelIds.Velocity, "Speed", "km/h");
+
+        // CMTS-Simulator telemetry.csv originals (GuessUnit would mis-label *speed* as km/h).
+        Add("speedMps", "Signed Speed", "m/s");
+        Add("groundSpeedMps", "Ground Speed", "m/s");
+        Add("simTimeS", "Sim Time", "s");
+        Add("eastM", "East", "m");
+        Add("northM", "North", "m");
+        Add("upM", "Up", "m");
+        Add("accelMps2", "Long Accel (sim)", "m/s²");
+        Add("lateralAccelMps2", "Lat Accel (sim)", "m/s²");
+        Add("verticalAccelMps2", "Vert Accel (sim)", "m/s²");
+        Add("yawRad", "Yaw", "rad");
+        Add("yawRateRadS", "Yaw Rate (sim)", "rad/s");
+        Add("gear", "Gear", "");
+        Add("driveTorqueFLNm", "Drive Torque FL", "N·m");
+        Add("driveTorqueFRNm", "Drive Torque FR", "N·m");
+        Add("driveTorqueRLNm", "Drive Torque RL", "N·m");
+        Add("driveTorqueRRNm", "Drive Torque RR", "N·m");
+        Add("tcsActive", "TCS Active", "");
+        Add("tcsEnabled", "TCS Enabled", "");
         Add(ChannelIds.Heading, "Heading", "deg");
         Add(ChannelIds.Height, "Altitude", "m");
         Add(ChannelIds.SlopePct, "Slope %", "%");
@@ -437,6 +457,15 @@ public sealed class ChannelRegistry
             id.Contains("Accel", StringComparison.OrdinalIgnoreCase) ||
             id.EndsWith("acc", StringComparison.OrdinalIgnoreCase))
             return "g";
+
+        // Simulator / SI names before the generic VBO speed→km/h guess.
+        if (id.EndsWith("Mps2", StringComparison.OrdinalIgnoreCase) ||
+            id.EndsWith("_mps2", StringComparison.OrdinalIgnoreCase))
+            return "m/s²";
+        if (id.EndsWith("Mps", StringComparison.OrdinalIgnoreCase) ||
+            id.EndsWith("_mps", StringComparison.OrdinalIgnoreCase) ||
+            id.EndsWith("SpeedMps", StringComparison.OrdinalIgnoreCase))
+            return "m/s";
 
         if (id.Contains("speed", StringComparison.OrdinalIgnoreCase) ||
             id.Contains("vel", StringComparison.OrdinalIgnoreCase) ||

@@ -672,6 +672,7 @@ public partial class MainWindow : Window
     /// Dispatch offline load by extension: VBO, KML/KMZ, or OxTS XCOM/NCOM.
     /// </summary>
     private CancellationTokenSource? _offlineImportCancellation;
+    private string? _pendingPreferredXAxis;
 
     private int LoadOfflineTrackFile(string filePath)
     {
@@ -697,7 +698,7 @@ public partial class MainWindow : Window
     private int CommitOfflineTrack(OfflineTrackLoadResult loaded)
     {
         if (loaded.Warning is { } warning)
-            MessageBox.Show(this, warning, "XCOM", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, warning, "Offline import", MessageBoxButton.OK, MessageBoxImage.Warning);
         if (!_isOfflineMode && !_historyOfflineMode && loaded.Tracks.Count > 0)
         {
             EndLiveSegment(enterOffline: true);
@@ -709,18 +710,24 @@ public partial class MainWindow : Window
             TestResultsPanelControl.RefreshSessionSummary();
         }
         var total = 0;
+        var trackCount = 0;
         foreach (var track in loaded.Tracks)
         {
             var entry = _offlineFiles.Add(track.Path, track.Samples, track.Columns, track.Name,
                 track.RememberColor ? ResolvePreferredFileColor(track.Path) : null,
-                isVisible: !_fileVisibilityMemory.TryGetValue(track.Path, out var visible) || visible);
+                isVisible: !_fileVisibilityMemory.TryGetValue(track.Path, out var visible) || visible,
+                preferredXAxis: track.PreferredXAxis);
+            if (!string.IsNullOrWhiteSpace(track.PreferredXAxis))
+                _pendingPreferredXAxis = track.PreferredXAxis;
             if (track.Kml is { } kml)
                 _kmlEditSessions[entry.Id] = new KmlEditSession(kml);
             if (track.CutSession is { } cut)
                 _offlineCutSessions[entry.Id] = cut;
+            trackCount++;
             total += track.Samples.Count;
         }
-        return total;
+        // Recognized empty simulator runs still enter offline mode.
+        return total > 0 ? total : trackCount;
     }
 
     private void FinishOfflineImport()
@@ -734,8 +741,18 @@ public partial class MainWindow : Window
     private void ShowOfflineImportError(string path, Exception error)
     {
         var ext = Path.GetExtension(path).ToLowerInvariant();
-        var title = ext is ".xcom" or ".ncom" ? "XCOM" : ext is ".kml" or ".kmz" ? "KML" : "VBO";
-        var prefix = title == "XCOM" ? "Failed to read OxTS file:" : $"无法读取 {title} 文件：";
+        var title = ext is ".xcom" or ".ncom"
+            ? "XCOM"
+            : ext is ".kml" or ".kmz"
+                ? "KML"
+                : ext == ".csv"
+                    ? "Simulator"
+                    : "VBO";
+        var prefix = title == "XCOM"
+            ? "Failed to read OxTS file:"
+            : title == "Simulator"
+                ? "Failed to read simulator telemetry:"
+                : $"无法读取 {title} 文件：";
         MessageBox.Show(this, $"{prefix}\n{path}\n\n{error.Message}", title,
             MessageBoxButton.OK, MessageBoxImage.Warning);
     }
@@ -817,6 +834,12 @@ public partial class MainWindow : Window
         ChannelRegistry.Instance.SetFromVboColumns(columns);
         RemergeMathsChannels();
         RefreshChannelSelectorsFromRegistry();
+        if (_pendingPreferredXAxis is string preferredX &&
+            ChannelRegistry.Instance.IsAvailable(preferredX))
+        {
+            XAxisSelector.SelectedValue = preferredX;
+        }
+        _pendingPreferredXAxis = null;
 
         _lastLoadedChannelCount = ChannelRegistry.Instance.AvailablePlotChannels.Count;
 
@@ -1844,12 +1867,13 @@ public partial class MainWindow : Window
         var dialog =
             new Microsoft.Win32.OpenFileDialog
             {
-                Title = "Open VBO / KML / XCOM file(s)",
+                Title = "Open VBO / KML / XCOM / Simulator file(s)",
                 Filter =
-                    "Track files (*.vbo;*.kml;*.kmz;*.xcom;*.ncom)|*.vbo;*.kml;*.kmz;*.xcom;*.ncom|" +
+                    "Track files (*.vbo;*.kml;*.kmz;*.xcom;*.ncom;*.csv)|*.vbo;*.kml;*.kmz;*.xcom;*.ncom;*.csv|" +
                     "VBO files (*.vbo)|*.vbo|" +
                     "KML/KMZ files (*.kml;*.kmz)|*.kml;*.kmz|" +
                     "OxTS XCOM / NCOM (*.xcom;*.ncom)|*.xcom;*.ncom|" +
+                    "CMTS Simulator telemetry (*.csv)|*.csv|" +
                     "All files (*.*)|*.*",
                 InitialDirectory = initialDir,
                 Multiselect = true

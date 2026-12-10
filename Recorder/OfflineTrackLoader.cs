@@ -6,12 +6,19 @@ using Chassis_Master_Test_Suite.Session;
 
 namespace Chassis_Master_Test_Suite.Recorder;
 
-public sealed record LoadedOfflineTrack(string Path, string? Name,
-    IReadOnlyList<VehicleSample> Samples, IReadOnlyList<string> Columns,
-    KmlTrack? Kml = null, bool RememberColor = true, OfflineCutSession? CutSession = null);
+public sealed record LoadedOfflineTrack(
+    string Path,
+    string? Name,
+    IReadOnlyList<VehicleSample> Samples,
+    IReadOnlyList<string> Columns,
+    KmlTrack? Kml = null,
+    bool RememberColor = true,
+    OfflineCutSession? CutSession = null,
+    string? PreferredXAxis = null);
 
 public sealed record OfflineTrackLoadResult(
-    IReadOnlyList<LoadedOfflineTrack> Tracks, SessionMetadata? Metadata = null,
+    IReadOnlyList<LoadedOfflineTrack> Tracks,
+    SessionMetadata? Metadata = null,
     string? Warning = null);
 
 /// <summary>File parsing and enrichment only; never changes UI or session globals.</summary>
@@ -74,6 +81,31 @@ public static class OfflineTrackLoader
             }
             return new(tracks, Warning: tracks.Count == 0
                 ? $"XCOM has no usable samples:\n{path}\n\n{imported.Summary}" : null);
+        }
+
+        if (ext == ".csv")
+        {
+            if (!SimulatorTelemetryImporter.LooksLikeSimulatorTelemetry(path))
+            {
+                return new(
+                    Array.Empty<LoadedOfflineTrack>(),
+                    Warning: $"CSV is not a CMTS simulator telemetry.csv:\n{path}");
+            }
+
+            var sim = SimulatorTelemetryImporter.ImportFile(path, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new(
+                new[]
+                {
+                    new LoadedOfflineTrack(
+                        path,
+                        sim.DisplayName,
+                        sim.Samples,
+                        sim.Columns.ToList(),
+                        PreferredXAxis: ChannelIds.ElapsedTest)
+                },
+                sim.Metadata,
+                sim.Warning);
         }
 
         try
