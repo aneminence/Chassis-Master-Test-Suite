@@ -123,4 +123,6 @@ Read `AGENTS.md` + `.ai-workflows/README.md` first. Read the checkout’s `PROJE
 
 日常验证只滚动保存最近两次成功记录（`.artifacts/verification/shared-release/`），记录提交、程序集哈希和入口。实机原始数据与待人工验收证据按任务登记。只有显式对外发版才执行自包含发布，现有标签工作流生成对应版本的 ZIP 和校验和。
 
+完整验证成功后，`scripts/Verify.ps1` 清理 `.artifacts/verification/` 直属且任务日期早于当天的旧式 `CMTS-YYYYMMDD-<16位哈希>` 隔离快照。当天的任务、含 `Recordings`、VBO 或文件系统联接的目录保留。新验证统一写入 `shared-release` 的两份滚动摘要。
+
 清理旧构建前逐项检查 `Recordings/`、用户配置和在用快捷方式。Windows 会把 VBO 写入运行程序旁的 `Recordings/`，即使它位于 `bin/Debug/` 也要按实采资料处理。
