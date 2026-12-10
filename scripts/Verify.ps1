@@ -51,5 +51,7 @@ try {
     } finally {
         if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
     }
+    & python -B tools/prune_verification.py
+    if ($LASTEXITCODE) { throw 'Could not prune expired verification snapshots.' }
     Write-Output "Verified $entry"
 } finally { Pop-Location }
