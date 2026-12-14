@@ -197,3 +197,154 @@ test('Recorded slope uses track altitude instead of DEM', () => {
   assert.ok(Math.abs(result.pitch - Math.atan(40 / (0.002 * 111320))) < 1e-10);
   assert.ok(Math.abs((result.height - 130) * Math.cos(result.pitch) - 0.75) < 1e-10);
 });
+
+function clickHarness() {
+  const run = sceneHarness();
+  run(`
+    const messages = [];
+    const window = { chrome: { webview: { postMessage: m => messages.push(m) } } };
+    let followPanDragged = false;
+    viewer.camera = { getPickRay: p => p };
+    viewer.scene.globe = { pick: ray => ray };
+    Cesium.Cartographic = { fromCartesian: p => ({
+      longitude: p.x * Math.PI / 180, latitude: p.y * Math.PI / 180
+    }) };
+    Cesium.Math = { toDegrees: a => a * 180 / Math.PI };
+    Cesium.Cartesian3.fromDegreesArrayHeights = a =>
+      Array.from({length: a.length / 3}, (_, i) => a.slice(i * 3, i * 3 + 3));
+    // Oblique view: the terrain intersection is not the elevated point under the mouse.
+    Cesium.SceneTransforms = { worldToWindowCoordinates: (scene, p) =>
+      ({ x: p[0] + p[2] / 1000, y: p[1] }) };
+    sceneState.sceneRevision = 37;
+    function click(id, x, y = 0) {
+      messages.length = 0;
+      viewer.scene.pick = () => id && { id: typeof id === 'string' ? items.get(id) || {id} : id };
+      handleSceneClick({ position: {x, y} });
+      return messages[0] && JSON.stringify(messages[0]);
+    }
+    const notice = { get textContent() { return noticeText; } };
+    text.ambiguousPick = 'Ambiguous';
+    let dismissNotice, cursorAnimation;
+    function setTimeout(fn) { dismissNotice = fn; }
+    function clearCompareCursorEntities() {}
+    function cursorPosition() { return { pitch: 0 }; }
+    function absoluteCursorPosition() {}
+    function cursorOrientation() {}
+    function applyVehiclePose() {}
+    ${extract('setCursor')}
+    ${extract('nearestChunkSample')}
+    ${extract('handleSceneClick')}
+  `);
+  return run;
+}
+
+test('ground out-and-back: the picked chunk wins over an overlapping pass or selected trial', () => {
+  const run = clickHarness();
+  run(`const pts = Array.from({length: 704}, (_, i) => [Math.min(i, 800 - i) / 10000, 0, 0, i]);
+    sceneState.tracks = [{id: 1, points: [[0,0,0,0],[.01,0,0,1]]}, {id: 3, points: pts}];
+    sceneState.selectedTrackId = 1; updateTracks();`);
+  for (const [chunk, x, sampleIndex] of [[1,.01,700], [0,.01,100], [0,.0289,511], [1,.0289,511]]) {
+    if (sampleIndex === 511) run('setCursor({trackId: 3, sampleIndex: 511})');
+    assert.deepEqual(JSON.parse(run(`click("track-3-${chunk}", ${x})`)),
+      { type: 'sampleSelected', trackId: 3, sceneRevision: 37, sampleIndex });
+  }
+  assert.equal(JSON.parse(run('click("track-1-0", .01)')).trackId, 1);
+});
+
+test('ground: closest rendered segment, not a nearby unrelated vertex; preserve sparse source indices', () => {
+  const run = clickHarness();
+  run(`sceneState.tracks = [{id: 2, points: [
+    [0,0,0,8], [0,0,5,9], [.01,0,0,18], [.006,.0001,0,34]]}]; updateTracks();`);
+  assert.equal(JSON.parse(run('click("track-2-0", .006)')).sampleIndex, 18);
+  assert.equal(JSON.parse(run('click("track-2-0", 0)')).sampleIndex, 8);
+  run('viewer.scene.globe.pick = () => undefined');
+  assert.equal(run('click("track-2-0", .005)'), undefined);
+});
+
+test('recorded height: use shown polyline including lift, not the ray through it to the ground', () => {
+  const run = clickHarness();
+  run(`sceneState.altitudeMode = "recorded";
+    sceneState.tracks = [{id: 0, hasAltitude: true, points: [
+      [0,0,10,10], [.02,0,10,20], [.04,0,10,40]]}]; updateTracks();`);
+  assert.equal(JSON.parse(run('click("track-0-0", .04)')).sampleIndex, 20);
+  run('viewer.scene.globe.pick = () => undefined');
+  assert.equal(JSON.parse(run('click("track-0-0", .06)')).sampleIndex, 40);
+  run('Cesium.SceneTransforms.worldToWindowCoordinates = () => undefined');
+  assert.equal(run('click("track-0-0", .06)'), undefined);
+});
+
+test('stale, hidden, invalid and non-track picks never select another sample; preserve gates and drag', () => {
+  const run = clickHarness();
+  run(`const t = {id: 0, points: [[0,0,0,10], [.01,0,0,40]]};
+    sceneState.tracks = [t]; updateTracks();
+    const stale = items.get("track-0-0");
+    t.isVisible = false; updateTracks();`);
+  assert.equal(run('click(stale, 0)'), undefined);
+  run('t.isVisible = true; updateTracks()');
+  assert.equal(run('click(stale, 0)'), undefined);
+  for (const id of [undefined, 'track-0-1', 'track-0-0-bad', 'vehicle']) {
+    assert.equal(run(`click(${JSON.stringify(id)}, 0)`), undefined);
+  }
+  assert.deepEqual(JSON.parse(run('click("gate-marker-abc", 0)')), {type: 'gateSelected', gateId: 'abc'});
+  assert.equal(run('followPanDragged = true; click("track-0-0", 0)'), undefined);
+  assert.equal(JSON.parse(run('click("track-0-0", 0)')).sampleIndex, 10);
+  run('t.points[0][3] = -1; updateTracks()');
+  assert.equal(run('click("track-0-0", 0)'), undefined);
+});
+
+test('live chunks follow raw block boundaries across empty blocks and refresh on append', () => {
+  const run = clickHarness();
+  run(`const pts = Array.from({length: 1024}, (_, i) =>
+      [i <= 511 ? i / 10000 : i <= 1022 ? .0511 : .01, 0, 0, i]);
+    sceneState.tracks = [{id: 0, points: pts, isLive: true}]; updateTracks();`);
+  assert.equal(run('click("track-0-1", .01)'), undefined);
+  assert.equal(JSON.parse(run('click("track-0-2", .01)')).sampleIndex, 1023);
+  run('pts.push([.009,0,0,1024]); sceneState.sceneRevision++; updateTracks(1024)');
+  assert.deepEqual(JSON.parse(run('click("track-0-2", .009)')),
+    {type: 'sampleSelected', trackId: 0, sampleIndex: 1024, sceneRevision: 38});
+});
+
+test('a hidden entity cannot be picked; a dateline crossing is not a segment through Greenwich', () => {
+  const run = clickHarness();
+  run(`sceneState.tracks = [{id: 4, points: [
+      [179.99,.001,0,1],[-179.99,.001,0,2], [-.001,.001,0,3], [.001,.001,0,4]]}];
+    updateTracks();`);
+  assert.equal(JSON.parse(run('click("track-4-0", -179.99, .001)')).sampleIndex, 2);
+  assert.equal(JSON.parse(run('click("track-4-0", .00075, .001)')).sampleIndex, 4);
+  run('items.get("track-4-0").show = false');
+  assert.equal(run('click("track-4-0", .001, .001)'), undefined);
+});
+
+test('partial projection: keep a visible endpoint but never bridge clipped vertices or jump to a distant pass', () => {
+  const run = clickHarness();
+  run(`sceneState.altitudeMode = "recorded";
+    sceneState.tracks = [{id: 0, hasAltitude: true, points: [
+      [0,0,10,10], [.01,0,10,20], [.02,0,10,30], [.03,0,10,40], [.04,0,10,50]]}];
+    Cesium.SceneTransforms.worldToWindowCoordinates = (scene, p) =>
+      p[0] > 0 && p[0] < .03 ? undefined : { x: p[0] * 10000, y: 0 };
+    updateTracks();`);
+  assert.equal(JSON.parse(run('click("track-0-0", 0)')).sampleIndex, 10);
+  assert.equal(run('click("track-0-0", 200)'), undefined);
+  assert.equal(JSON.parse(run('click("track-0-0", 370)')).sampleIndex, 50);
+});
+
+test('coincident passes within one recorded entity require a decisive cursor on the current trial and revision', () => {
+  const run = clickHarness();
+  run(`const pts = Array.from({length: 704}, (_, i) => [Math.min(i, 800 - i) / 10000, 0, 10, i]);
+    sceneState.altitudeMode = "recorded";
+    sceneState.tracks = [{id: 3, hasAltitude: true, points: pts}]; updateTracks();`);
+  assert.equal(run('click("track-3-0", .03)'), undefined); // 100 and 700 project together.
+  assert.equal(run('noticeText'), 'Ambiguous');
+  assert.equal(run('dismissNotice(); noticeText'), '');
+  assert.equal(run('setCursor({trackId: 1, sampleIndex: 700}); click("track-3-0", .03)'), undefined);
+  assert.equal(run('setCursor({trackId: 3, sampleIndex: 400}); click("track-3-0", .03)'), undefined);
+  for (const [cursor, sample] of [[110,100], [690,700]]) {
+    run(`setCursor({trackId: 3, sampleIndex: ${cursor}})`);
+    assert.equal(JSON.parse(run('click("track-3-0", .03)')).sampleIndex, sample);
+  }
+  run('sceneState.sceneRevision++; updateTracks()');
+  assert.equal(run('click("track-3-0", .03)'), undefined); // Prior scene's cursor was redrawn.
+  assert.equal(JSON.parse(run('click("track-3-0", .06)')).sampleIndex, 400); // Shared vertex.
+  run('for (const p of pts.slice(401)) p[1] = .001; updateTracks()');
+  assert.equal(JSON.parse(run('click("track-3-0", .03, .001)')).sampleIndex, 700);
+});
