@@ -1316,8 +1316,7 @@ public partial class TestResultsPanel : UserControl
         if (_suppressTypeDefaults || _refreshingPassChoices) return;
         if (_lastGateInputs is not null && _lastGateInputs != GateInputs())
         {
-            ClearResults(resetLiveWatch: false);
-            _liveCutoffInitialized = false;
+            ClearResults(resetLiveWatch: true);
             StatusText.Text = "Gate settings changed. Compute again.";
             StatusText.Foreground = ThemeBrushes.TextSecondary();
         }

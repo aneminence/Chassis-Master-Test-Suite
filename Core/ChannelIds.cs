@@ -22,6 +22,9 @@ public static class ChannelIds
     internal const string MissingSourceValuePrefix = "cmts_internal_missing_";
     internal static string MissingSourceValueKey(string channelId) => MissingSourceValuePrefix + channelId;
 
+    // An enriched sample ends an interval with no usable GPS or speed measurement.
+    internal const string MissingDistanceStepKey = MissingSourceValuePrefix + "distance_step";
+
     public const string Velocity = "velocity";
     public const string Longacc = "Longacc";
     public const string Latacc = "Latacc";
