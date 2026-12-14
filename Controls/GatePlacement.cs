@@ -62,9 +62,23 @@ internal static class GatePlacement
             !samples[i - 1].Channels.ContainsKey(ChannelEvidence.AmbiguousRow) &&
             !samples[i].Channels.ContainsKey(ChannelEvidence.AmbiguousRow);
 
-        int left = index, right = index;
-        while (left > 0 && index - left < 3 && CanUse(left)) left--;
-        while (right < samples.Count - 1 && right - index < 3 && CanUse(right + 1)) right++;
+        int Neighbor(int step)
+        {
+            // Extend the three-row window only while it contains a single GNSS fix.
+            int current = index;
+            bool moved = false;
+            while (!moved || Math.Abs(current - index) < 3)
+            {
+                int next = current + step;
+                if (next < 0 || next >= samples.Count || !CanUse(Math.Max(current, next))) break;
+                current = next;
+                moved |= samples[current].Latitude != samples[index].Latitude ||
+                         samples[current].Longitude != samples[index].Longitude;
+            }
+            return current;
+        }
+
+        int left = Neighbor(-1), right = Neighbor(1);
         if (left == right) return null;
         var a = samples[left];
         var b = samples[right];

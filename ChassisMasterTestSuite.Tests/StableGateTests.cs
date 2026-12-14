@@ -226,6 +226,19 @@ public class StableGateTests
     }
 
     [Fact]
+    public void RepeatedFixes_AtTrackEndsStillProvideHeadingWithinOneSource()
+    {
+        VehicleSample[] rows = [Point(0,0,0), Point(1,0,0), Point(2,0,0), Point(3,0,0),
+            Point(4,1,0), Point(5,1,0), Point(6,1,0), Point(7,1,0)];
+        int[] sources = [0,0,0,0,1,1,1,1];
+        foreach (var index in new[] { 0, 7 })
+        {
+            Assert.Equal(90d, GatePlacement.EstimateHeading(rows, index));
+            Assert.Null(GatePlacement.EstimateHeading(rows, index, sources));
+        }
+    }
+
+    [Fact]
     public void RepeatedFixes_DoNotMakeAnEntireMixedRateTrackUnselectable()
     {
         VehicleSample[] samples = [Point(0,-1,0),Point(1,0,0),Point(2,0,0),Point(3,0,0),Point(4,1,0)];

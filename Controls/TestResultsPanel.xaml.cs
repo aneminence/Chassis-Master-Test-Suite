@@ -49,6 +49,7 @@ public partial class TestResultsPanel : UserControl
     };
     private string? _liveScanConditions;
     private string? _lastGateInputs;
+    private string? _lapValidationWarning;
     private GateTimingInfo[] _lastTimingGates = [];
     private string[] _reviewSources = [];
     private bool _refreshingLapChoices;
@@ -1377,10 +1378,26 @@ public partial class TestResultsPanel : UserControl
         if (missingSector)
         {
             StatusText.Text = "Missing or invalid sector gate. Select a replacement or remove the sector.";
+            _lapValidationWarning = StatusText.Text;
             StatusText.Foreground = ThemeBrushes.Danger();
             return;
         }
-        if (ShowHeadingReview(gates) || type != TestType.Gate) return;
+        if (ShowHeadingReview(gates))
+        {
+            if (type == TestType.LapTime) _lapValidationWarning = StatusText.Text;
+            return;
+        }
+        if (type == TestType.LapTime && _lapValidationWarning is not null)
+        {
+            // A later compute or export message takes precedence over the hint.
+            if (StatusText.Text == _lapValidationWarning)
+            {
+                StatusText.Text = Loc.T("Results.StatusHint");
+                StatusText.Foreground = ThemeBrushes.TextSecondary();
+            }
+            _lapValidationWarning = null;
+        }
+        if (type != TestType.Gate) return;
         if (GateRuleError() is string error)
         {
             StatusText.Text = error;
