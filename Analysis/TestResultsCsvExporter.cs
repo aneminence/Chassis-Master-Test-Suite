@@ -10,7 +10,8 @@ namespace Chassis_Master_Test_Suite.Analysis;
 /// </summary>
 public static class TestResultsCsvExporter
 {
-    public static string BuildCsv(IReadOnlyList<TestRunResult> runs, TestDefinition? definition = null)
+    public static string BuildCsv(IReadOnlyList<TestRunResult> runs, TestDefinition? definition = null,
+        IReadOnlyList<GateTimingInfo>? gates = null, IReadOnlyList<string>? reviewSources = null)
     {
         var triggerColumns = definition?.Type == TestType.Custom &&
             (!IsVelocity(definition.Start.ChannelId) || !IsVelocity(definition.End.ChannelId));
@@ -33,7 +34,8 @@ public static class TestResultsCsvExporter
         foreach (var r in runs)
         {
             sb.Append(r.RunNumber).Append(',');
-            sb.Append(CsvEscape(r.SourceFile)).Append(',');
+            sb.Append(CsvEscape(gates is { Count: > 0 }
+                ? SampleSource.ReviewLabel(r.SourceFile, r.SourceFileId) : r.SourceFile)).Append(',');
             sb.Append(r.StartTimestampMs).Append(',');
             if (!r.InterruptedAtTimestampMs.HasValue)
                 sb.Append(r.EndTimestampMs);
@@ -86,6 +88,11 @@ public static class TestResultsCsvExporter
             sb.Append("# TestType=Gate EntryMin_kph=").Append(Bound(definition.GateEntryMinKph))
                 .Append(" EntryMax_kph=").AppendLine(Bound(definition.GateEntryMaxKph));
         }
+        else if (definition?.Type == TestType.LapTime)
+        {
+            sb.AppendLine();
+            sb.AppendLine("# TestType=LapTime");
+        }
         else if (definition is not null)
         {
             sb.AppendLine();
@@ -101,12 +108,30 @@ public static class TestResultsCsvExporter
             sb.AppendLine();
         }
 
+        // Session storage contains gate definitions, not historical results. Mark
+        // affected roles/files separately rather than synthesizing an old run.
+        if (gates is { Count: > 0 })
+        {
+            foreach (var gate in gates)
+            {
+                var heading = gate.HeadingDeg?.ToString("R", CultureInfo.InvariantCulture) ?? "null";
+                sb.Append(gate.HeadingDeg.HasValue ? "# Gate " : "# ReviewRequired ")
+                    .Append(gate.Role).Append(" Id=").Append(gate.Id)
+                    .Append(" HeadingDeg=").Append(heading)
+                    .Append(FormattableString.Invariant($" Lat={gate.Latitude:R} Lon={gate.Longitude:R} Width_m={gate.WidthMeters:R}"))
+                    .Append(',').AppendLine(CsvEscape("Name=" + gate.Name));
+            }
+            if (gates.Any(g => !g.HeadingDeg.HasValue) && reviewSources != null)
+                foreach (var source in reviewSources)
+                    sb.Append("# ReviewRequired,").AppendLine(CsvEscape("Source=" + source));
+        }
         return sb.ToString();
     }
 
-    public static void WriteFile(string path, IReadOnlyList<TestRunResult> runs, TestDefinition? definition = null)
+    public static void WriteFile(string path, IReadOnlyList<TestRunResult> runs, TestDefinition? definition = null,
+        IReadOnlyList<GateTimingInfo>? gates = null, IReadOnlyList<string>? reviewSources = null)
     {
-        var csv = BuildCsv(runs, definition);
+        var csv = BuildCsv(runs, definition, gates, reviewSources);
         var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(csv)).ToArray();
         File.WriteAllBytes(path, bytes);
     }

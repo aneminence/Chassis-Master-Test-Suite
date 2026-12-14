@@ -19,7 +19,8 @@ public static class LapTimeEngine
         ArgumentNullException.ThrowIfNull(samples);
         ArgumentNullException.ThrowIfNull(startFinish);
         ArgumentNullException.ThrowIfNull(sectorGates);
-        if (samples.Count < 2 || !startFinish.IsValid || sectorGates.Any(g => !g.IsValid))
+        if (samples.Count < 2 || !startFinish.IsValid || !startFinish.HasHeading ||
+            sectorGates.Any(g => !g.IsValid || !g.HasHeading))
             return Array.Empty<TestRunResult>();
 
         var finishCrossings = FindCrossings(samples, startFinish, scan);
@@ -28,6 +29,7 @@ public static class LapTimeEngine
         {
             var start = finishCrossings[lapIndex - 1];
             var end = finishCrossings[lapIndex];
+            if (end.StartsSegment) continue;
             var lapSeconds = (end.TimestampMs - start.TimestampMs) / 1000.0;
             if (lapSeconds < MinimumLapSeconds)
                 continue;
@@ -39,7 +41,7 @@ public static class LapTimeEngine
             foreach (var gate in sectorGates)
             {
                 if (!TryFindNextCrossing(samples, gate, searchIndex, end.SampleIndex,
-                        previousTs, out var crossing))
+                        previousTs, out var crossing) || crossing.TimestampMs >= end.TimestampMs)
                 {
                     complete = false;
                     break;
@@ -52,7 +54,7 @@ public static class LapTimeEngine
                     DurationSeconds = (crossing.TimestampMs - previousTs) / 1000.0
                 });
                 previousTs = crossing.TimestampMs;
-                searchIndex = crossing.SampleIndex + 1;
+                searchIndex = crossing.SampleIndex; // Another sector can be later on this same edge.
             }
             if (!complete)
                 continue;
@@ -85,6 +87,7 @@ public static class LapTimeEngine
                 Pass = true,
                 SectorTimes = sectors,
                 StartSampleIndex = i0,
+                CompletionSampleIndex = end.ConfirmedAt,
                 EndSampleIndex = i1
             });
         }
@@ -99,12 +102,23 @@ public static class LapTimeEngine
             result.Add(new Crossing(scan.StartIndex, scan.StartTs, scan.StartFraction));
         for (var i = firstPair; i < samples.Count; i++)
         {
-            if (!GateCrossing.TryCrossSamples(gate, samples[i - 1], samples[i], out var fraction))
-                continue;
-            var timestamp = InterpolateTimestamp(samples[i - 1].Timestamp, samples[i].Timestamp, fraction);
-            if (result.Count == 0 || timestamp - result[^1].TimestampMs >= 1000)
+            if (!GateCrossing.IsContinuous(samples[i - 1], samples[i]) ||
+                samples[i - 1].Channels.ContainsKey(ChannelEvidence.AmbiguousRow) ||
+                samples[i].Channels.ContainsKey(ChannelEvidence.AmbiguousRow))
             {
-                result.Add(new Crossing(i, timestamp, fraction));
+                scan.StartIndex = -1;
+                continue;
+            }
+            if (!GateCrossing.TryCrossPair(gate, samples, i, out var fraction, out var confirmedAt))
+            {
+                if (confirmedAt >= 0) continue;
+                scan.PendingGatePair = i;
+                break;
+            }
+            var timestamp = InterpolateTimestamp(samples[i - 1].Timestamp, samples[i].Timestamp, fraction);
+            if (scan.StartIndex < 0 || timestamp - scan.StartTs >= 1000)
+            {
+                result.Add(new Crossing(i, timestamp, fraction, scan.StartIndex < 0, confirmedAt));
                 scan.StartIndex = i;
                 scan.StartTs = timestamp;
                 scan.StartFraction = fraction;
@@ -119,7 +133,7 @@ public static class LapTimeEngine
     {
         for (var i = Math.Max(1, fromIndex); i <= Math.Min(toIndex, samples.Count - 1); i++)
         {
-            if (!GateCrossing.TryCrossSamples(gate, samples[i - 1], samples[i], out var fraction))
+            if (!GateCrossing.TryCrossPair(gate, samples, i, out var fraction))
                 continue;
             var timestamp = InterpolateTimestamp(samples[i - 1].Timestamp, samples[i].Timestamp, fraction);
             if (timestamp <= afterTimestamp)
@@ -138,5 +152,5 @@ public static class LapTimeEngine
         VehicleSample a, VehicleSample b, double fraction, Func<VehicleSample, double> selector) =>
         selector(a) + (selector(b) - selector(a)) * Math.Clamp(fraction, 0, 1);
 
-    private readonly record struct Crossing(int SampleIndex, long TimestampMs, double Fraction);
+    private readonly record struct Crossing(int SampleIndex, long TimestampMs, double Fraction, bool StartsSegment = false, int ConfirmedAt = -1);
 }

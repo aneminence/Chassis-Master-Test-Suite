@@ -7,6 +7,7 @@ internal sealed class LiveRunScan
 {
     private int _count;
     private VehicleSample? _first, _last;
+    public int PendingGatePair = -1;
     public int Phase;
     public int RunCount;
     public int StartIndex = -1;
@@ -19,7 +20,7 @@ internal sealed class LiveRunScan
         int start = 1;
         if (_count > 0 && samples.Count >= _count && ReferenceEquals(_first, samples[0])
             && ReferenceEquals(_last, samples[_count - 1]))
-            start = _count;
+            start = PendingGatePair > 0 ? PendingGatePair : _count;
         else
         {
             Phase = 0;
@@ -27,6 +28,7 @@ internal sealed class LiveRunScan
             StartIndex = -1;
             StartTs = 0;
         }
+        PendingGatePair = -1;
         _count = samples.Count;
         _first = samples[0];
         _last = samples[^1];

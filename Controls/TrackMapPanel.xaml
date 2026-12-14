@@ -302,6 +302,8 @@
                                      ToolTip="Gate width (meters)"
                                      LostFocus="GateWidthBox_LostFocus" KeyDown="GateWidthBox_KeyDown"/>
                             <TextBlock Text="m" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <Button x:Name="GateHeadingButton" Content="Heading" Style="{StaticResource HeaderButtonStyle}"
+                                    Margin="0,0,6,0" Click="GateHeadingButton_Click"/>
                             <Button x:Name="RenameGateButton" Content="Rename" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,6,0"
                                     Click="RenameGateButton_Click" ToolTip="Rename selected gate"/>
                             <Button x:Name="DeleteGateButton" Content="Delete" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,6,0"

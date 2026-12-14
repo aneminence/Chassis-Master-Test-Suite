@@ -60,6 +60,9 @@ public sealed class TestRunResult
 
     public int EndSampleIndex { get; init; }
 
+    // A later sample may confirm a gate crossing. Keep the measured time/index unchanged.
+    internal int? CompletionSampleIndex { get; init; }
+
     public TestRunResult WithRunNumber(int runNumber) => new()
     {
         RunNumber = runNumber,
@@ -80,6 +83,7 @@ public sealed class TestRunResult
         PassMeasurements = PassMeasurements,
         SectorTimes = SectorTimes,
         StartSampleIndex = StartSampleIndex,
+        CompletionSampleIndex = CompletionSampleIndex,
         EndSampleIndex = EndSampleIndex
     };
 }

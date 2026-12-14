@@ -1,7 +1,7 @@
 ﻿namespace Chassis_Master_Test_Suite.Analysis;
 
 /// <summary>
-/// Virtual gate: GPS center + segment perpendicular to heading (or track), width in meters.
+/// Virtual gate: GPS center + segment perpendicular to fixed travel heading, width in meters.
 /// </summary>
 public sealed class GateDefinition
 {
@@ -18,7 +18,7 @@ public sealed class GateDefinition
 
     /// <summary>
     /// Travel heading deg (0=N, clockwise). Gate line is perpendicular.
-    /// Null = infer from track segment when placing / drawing.
+    /// Null = preview only, never a measured zero or a segment-dependent direction.
     /// </summary>
     public double? HeadingDeg { get; set; }
 
@@ -26,6 +26,19 @@ public sealed class GateDefinition
     public string ColorHex { get; set; } = "#3FBF6F";
 
     public bool IsValid =>
-        !double.IsNaN(Latitude) && !double.IsNaN(Longitude) &&
-        WidthMeters > 0.1;
+        Latitude is > -90 and < 90 && Longitude is >= -180 and <= 180 &&
+        (Math.Abs(Latitude) >= 1e-5 || Math.Abs(Longitude) >= 1e-5) &&
+        double.IsFinite(WidthMeters) && WidthMeters > 0.1;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasHeading => HeadingDeg is double h && double.IsFinite(h);
+}
+
+/// <summary>Immutable snapshot for results and CSV, independent of later gate edits.</summary>
+public sealed record GateTimingInfo(string Role, Guid Id, string Name, double Latitude, double Longitude,
+    double WidthMeters, double? HeadingDeg)
+{
+    public static GateTimingInfo Capture(string role, GateDefinition gate) =>
+        new(role, gate.Id, gate.Name, gate.Latitude, gate.Longitude, gate.WidthMeters,
+            gate.HasHeading ? gate.HeadingDeg : null);
 }

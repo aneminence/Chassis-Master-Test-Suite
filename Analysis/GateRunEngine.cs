@@ -35,7 +35,8 @@ public static class GateRunEngine
         ArgumentNullException.ThrowIfNull(startGate);
         ArgumentNullException.ThrowIfNull(endGate);
 
-        if (samples.Count < 2 || !startGate.IsValid || !endGate.IsValid)
+        if (samples.Count < 2 || !startGate.IsValid || !endGate.IsValid ||
+            !startGate.HasHeading || !endGate.HasHeading)
             return Array.Empty<TestRunResult>();
 
         var results = new List<TestRunResult>();
@@ -51,7 +52,7 @@ public static class GateRunEngine
             var curr = samples[i];
 
             // A break invalidates only this pair. The next pair may start a new run.
-            if (!Window.IsContinuous(prev, curr))
+            if (!GateCrossing.IsContinuous(prev, curr))
             {
                 state = 0;
                 startIndex = -1;
@@ -63,8 +64,12 @@ public static class GateRunEngine
 
             if (state == 0)
             {
-                if (!GateCrossing.TryCrossSamples(startGate, prev, curr, out var tStart) || !double.IsFinite(tStart))
-                    continue;
+                if (!GateCrossing.TryCrossPair(startGate, samples, i, out var tStart, out var confirmedStart))
+                {
+                    if (confirmedStart >= 0) continue;
+                    scan.PendingGatePair = i;
+                    break;
+                }
                 if ((minSpeedKph.HasValue || maxSpeedKph.HasValue) &&
                     (!ChannelEvidence.TryRead(prev.Channels, ChannelIds.Velocity, out var a) ||
                      !ChannelEvidence.TryRead(curr.Channels, ChannelIds.Velocity, out var b) ||
@@ -81,8 +86,12 @@ public static class GateRunEngine
 
             if (state == 1)
             {
-                if (!GateCrossing.TryCrossSamples(endGate, prev, curr, out var tEnd) || !double.IsFinite(tEnd))
-                    continue;
+                if (!GateCrossing.TryCrossPair(endGate, samples, i, out var tEnd, out var confirmedEnd))
+                {
+                    if (confirmedEnd >= 0) continue;
+                    scan.PendingGatePair = i;
+                    break;
+                }
 
                 var endTs = InterpolateTs(prev.Timestamp, curr.Timestamp, tEnd);
                 if ((i == startIndex && tEnd <= scan.StartFraction) ||
@@ -120,6 +129,7 @@ public static class GateRunEngine
                     FailReason = failReason,
                     PassMeasurements = measurements,
                     StartSampleIndex = startIndex,
+                    CompletionSampleIndex = confirmedEnd,
                     EndSampleIndex = endIndex
                 });
 
@@ -138,12 +148,6 @@ public static class GateRunEngine
         public double From(int pair) => pair == Start ? StartT : 0;
         public double To(int pair) => pair == End ? EndT : 1;
 
-        public static bool IsContinuous(VehicleSample a, VehicleSample b) =>
-            string.Equals(a.VehicleId, b.VehicleId, StringComparison.Ordinal) &&
-            b.Timestamp > a.Timestamp && b.Timestamp - a.Timestamp <= 5000 &&
-            !b.Channels.ContainsKey(ChannelEvidence.TrackBreakBefore) &&
-            PositionAvailable(a) && PositionAvailable(b);
-
         public string? SourceError(IReadOnlyList<VehicleSample> samples)
         {
             for (int i = Start - 1; i <= End; i++)
@@ -153,12 +157,6 @@ public static class GateRunEngine
             }
             return null;
         }
-
-        private static bool PositionAvailable(VehicleSample s) =>
-            s.Latitude is >= -90 and <= 90 && s.Longitude is >= -180 and <= 180 &&
-            (Math.Abs(s.Latitude) >= 1e-5 || Math.Abs(s.Longitude) >= 1e-5) &&
-            !s.Channels.ContainsKey(ChannelIds.MissingSourceValuePrefix + ChannelIds.Latitude) &&
-            !s.Channels.ContainsKey(ChannelIds.MissingSourceValuePrefix + ChannelIds.Longitude);
     }
 
     private static (bool Pass, string FailReason, IReadOnlyList<PassConditionMeasurement> Measurements) EvaluatePass(
@@ -181,6 +179,8 @@ public static class GateRunEngine
             {
                 if (gate is null || !gate.IsValid || gate.Id != cond.AtGateId)
                     reason = "At-gate missing or invalid";
+                else if (!gate.HasHeading)
+                    reason = "Gate heading requires review";
                 else if (!TrySample(samples, window, gate, cond.ChannelId, out var v, out var crossed))
                     reason = crossed ? "missing or non-finite channel at crossing" : "no crossing in timing window";
                 else
@@ -224,7 +224,7 @@ public static class GateRunEngine
         {
             var a = samples[i - 1];
             var b = samples[i];
-            if (!GateCrossing.TryCrossSamples(gate, a, b, out var t) ||
+            if (!GateCrossing.TryCrossPair(gate, samples, i, out var t) ||
                 !double.IsFinite(t) || t < window.From(i) || t > window.To(i))
                 continue;
 

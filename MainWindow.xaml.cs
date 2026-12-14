@@ -219,6 +219,7 @@ public partial class MainWindow : Window
     private bool _gateXCacheDirty = true;
     private string? _gateXCacheAxisId;
     private int _gateXCacheSampleCount;
+    private int _gateXPendingPair = -1;
     private VehicleSample? _gateXFirst, _gateXLast;
 
     /// <summary>Throttle Dashboard/map cursor push while dragging the yellow scrubber.</summary>
@@ -300,6 +301,7 @@ public partial class MainWindow : Window
         // P0 Test Results：注入历史快照提供者（Replay / 实时缓冲）
         TestResultsPanelControl.GetSamples = GetHistorySnapshot;
         TestResultsPanelControl.GetSampleSources = GetTestSampleSources;
+        _offlineFiles.DataChanged += TestResultsPanelControl.InvalidateTimingSources;
         TestResultsPanelControl.ResultsAnnotated += OnTestResultsAnnotated;
         TestResultsPanelControl.SelectedRunChanged += OnTestResultRunSelected;
         TestResultsPanelControl.CheckedRunsChanged += OnTestResultCheckedRunsChanged;
@@ -4755,14 +4757,21 @@ public partial class MainWindow : Window
             && ReferenceEquals(samples[_gateXCacheSampleCount - 1], _gateXLast);
         if (appended && samples.Count == _gateXCacheSampleCount) return;
         if (!appended) _cachedGateXs.Clear();
-        int firstPair = appended ? _gateXCacheSampleCount : 1;
+        // Pending exact hits all lie in the trailing stationary suffix. Retry
+        // from the earliest one so an appended departure can confirm the hit.
+        int firstPair = !appended ? 1 : _gateXPendingPair > 0 ? _gateXPendingPair : _gateXCacheSampleCount;
+        _gateXPendingPair = -1;
         foreach (var gate in GateStore.Instance.Gates)
         {
             if (!gate.IsValid)
                 continue;
             if (appended && _cachedGateXs.Any(hit => hit.Id == gate.Id)) continue;
-            if (!TryFindGateCrossingX(gate, samples, xChannel, firstPair, out var x))
+            if (!TryFindGateCrossingX(gate, samples, xChannel, firstPair, out var x, out var pending))
+            {
+                if (pending > 0 && (_gateXPendingPair < 0 || pending < _gateXPendingPair))
+                    _gateXPendingPair = pending;
                 continue;
+            }
             var colorHex = string.IsNullOrWhiteSpace(gate.ColorHex) ? "#3FBF6F" : gate.ColorHex;
             _cachedGateXs.Add((gate.Id, x, colorHex));
         }
@@ -6475,15 +6484,20 @@ public partial class MainWindow : Window
         IReadOnlyList<VehicleSample> samples,
         string xChannel,
         int firstPair,
-        out double x)
+        out double x, out int pending)
     {
         x = 0;
+        pending = -1;
         for (var i = firstPair; i < samples.Count; i++)
         {
             var a = samples[i - 1];
             var b = samples[i];
-            if (!GateCrossing.TryCrossSamples(gate, a, b, out var t))
-                continue;
+            if (!GateCrossing.TryCrossPair(gate, samples, i, out var t, out var confirmedAt))
+            {
+                if (confirmedAt >= 0) continue;
+                pending = i;
+                return false;
+            }
             var xa = GetAxisValue(a, xChannel);
             var xb = GetAxisValue(b, xChannel);
             if (!double.IsFinite(xa) || !double.IsFinite(xb))
@@ -6530,22 +6544,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        double? heading = null;
-        var i0 = Math.Max(0, index - 3);
-        var i1 = Math.Min(samples.Count - 1, index + 3);
-        if (i1 > i0)
-        {
-            var a = samples[i0];
-            var b = samples[i1];
-            if (Controls.TrackProjection.IsValidGps(a) && Controls.TrackProjection.IsValidGps(b))
-            {
-                var mPerLon = 111320.0 * Math.Cos(a.Latitude * Math.PI / 180.0);
-                var dx = (b.Longitude - a.Longitude) * mPerLon;
-                var dy = (b.Latitude - a.Latitude) * 111320.0;
-                if (Math.Abs(dx) > 1e-6 || Math.Abs(dy) > 1e-6)
-                    heading = Math.Atan2(dx, dy) * 180.0 / Math.PI;
-            }
-        }
+        var heading = Controls.GatePlacement.EstimateHeading(samples, index);
 
         GateStore.Instance.Add(new GateDefinition
         {
