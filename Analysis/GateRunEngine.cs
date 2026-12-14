@@ -50,6 +50,14 @@ public static class GateRunEngine
             var prev = samples[i - 1];
             var curr = samples[i];
 
+            // A break invalidates only this pair. The next pair may start a new run.
+            if (!Window.IsContinuous(prev, curr))
+            {
+                state = 0;
+                startIndex = -1;
+                continue;
+            }
+
             if (state == 2)
                 state = 0;
 
@@ -91,7 +99,7 @@ public static class GateRunEngine
                 var durationS = (endTs - startTs) / 1000.0;
                 var window = new Window(startIndex, scan.StartFraction, endIndex, tEnd);
                 var interruption = endTs == startTs
-                    ? "Run shorter than timestamp resolution" : window.Interruption(samples);
+                    ? "Run shorter than timestamp resolution" : window.SourceError(samples);
                 var (dist, method) = interruption is null
                     ? EstimateDistance(samples, window) : (double.NaN, "Unavailable");
                 var (pass, failReason, measurements) = EvaluatePass(
@@ -130,22 +138,18 @@ public static class GateRunEngine
         public double From(int pair) => pair == Start ? StartT : 0;
         public double To(int pair) => pair == End ? EndT : 1;
 
-        public string? Interruption(IReadOnlyList<VehicleSample> samples)
+        public static bool IsContinuous(VehicleSample a, VehicleSample b) =>
+            string.Equals(a.VehicleId, b.VehicleId, StringComparison.Ordinal) &&
+            b.Timestamp > a.Timestamp && b.Timestamp - a.Timestamp <= 5000 &&
+            !b.Channels.ContainsKey(ChannelEvidence.TrackBreakBefore) &&
+            PositionAvailable(a) && PositionAvailable(b);
+
+        public string? SourceError(IReadOnlyList<VehicleSample> samples)
         {
-            for (int i = Start; i <= End; i++)
+            for (int i = Start - 1; i <= End; i++)
             {
-                var a = samples[i - 1];
-                var b = samples[i];
-                if (!string.Equals(a.VehicleId, b.VehicleId, StringComparison.Ordinal))
-                    return "Vehicle changed within timing window";
-                // Same five-second ceiling as distance integration; never skip a gap and certify the run.
-                if (b.Timestamp <= a.Timestamp || b.Timestamp - a.Timestamp > 5000)
-                    return "Duplicate, reversed or discontinuous time in timing window";
-                if (a.Channels.ContainsKey(ChannelEvidence.AmbiguousRow) ||
-                    b.Channels.ContainsKey(ChannelEvidence.AmbiguousRow))
+                if (samples[i].Channels.ContainsKey(ChannelEvidence.AmbiguousRow))
                     return "Missing or ambiguous source columns within timing window";
-                if (!PositionAvailable(a) || !PositionAvailable(b))
-                    return "Missing position within timing window";
             }
             return null;
         }

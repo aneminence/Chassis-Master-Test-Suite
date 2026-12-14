@@ -8,6 +8,41 @@ namespace ChassisMasterTestSuite.Tests;
 
 public class GateValidityTests
 {
+    [Fact]
+    public void KmlGap_CannotSupplyCrossingsButNextPairCan()
+    {
+        var xml = new System.Text.StringBuilder("<kml xmlns:gx='http://www.google.com/kml/ext/2.2'><gx:Track>");
+        for (int i = 0; i < 5; i++)
+        {
+            xml.Append($"<when>2026-01-01T00:00:0{i}Z</when>");
+            xml.Append(i == 2 ? "<gx:coord/>" :
+                FormattableString.Invariant($"<gx:coord>121 {Lat(i * 10):R} 0</gx:coord>"));
+        }
+        xml.Append("<Data name='GxTrackExtendedData'><value>10,1;10,1;10,1;10,1;10,1</value></Data></gx:Track></kml>");
+        var raw = KmlTrackImporter.ToVehicleSamples(KmlTrackImporter.ImportXml(xml.ToString()));
+        var rows = SlopeEnricher.EnrichAll(SampleEnricher.EnrichAll(raw));
+        Assert.Empty(GateRunEngine.Compute(rows, Gate(11), Gate(29)));
+        Assert.Empty(GateRunEngine.Compute(rows, Gate(5), Gate(35)));
+        Assert.True(Check(rows, 35, ChannelIds.Velocity, from: 31, to: 39).Pass);
+    }
+
+    [Fact]
+    public void Gap_RestartsScanInBatchAndLive()
+    {
+        var rows = new[] { Row(0, 0), Row(1, 10), Row(10, 0), Row(11, 10), Row(12, 30) };
+        var start = Gate(5);
+        var end = Gate(25);
+        var batch = GateRunEngine.Compute(rows, start, end);
+        var run = Assert.Single(batch);
+        Assert.True(run.Pass);
+        Assert.Equal(3, run.StartSampleIndex);
+        var scan = new LiveRunScan();
+        var live = new List<TestRunResult>();
+        for (int i = 2; i <= rows.Length; i++)
+            live.AddRange(GateRunEngine.Compute(rows[..i], start, end, null, null, null, null, scan));
+        Assert.Equal(JsonSerializer.Serialize(batch), JsonSerializer.Serialize(live));
+    }
+
     private static double Lat(double m) => 31 + m / 111320;
     private static GateDefinition Gate(double m) =>
         new() { Name = $"G{m}", Latitude = Lat(m), Longitude = 121, HeadingDeg = 0 };
@@ -322,7 +357,8 @@ public class GateValidityTests
         mixed[2] = Row(2, 20, vehicle: "B");
         rows = SlopeEnricher.EnrichAll(SampleEnricher.EnrichAll(mixed));
         Assert.Equal("B", rows[2].VehicleId);
-        Assert.False(Check(rows, 15).Pass);
+        // Neither vehicle has a continuous segment spanning the two gates.
+        Assert.Empty(GateRunEngine.Compute(rows, Gate(11), Gate(29)));
     }
 
     [Fact]

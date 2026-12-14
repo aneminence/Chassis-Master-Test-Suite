@@ -3,6 +3,7 @@ namespace Chassis_Master_Test_Suite.Core;
 /// <summary>Unlike GetChannel (for display), a measurement must be present, finite and not a placeholder.</summary>
 internal static class ChannelEvidence
 {
+    public const string TrackBreakBefore = ChannelIds.MissingSourceValuePrefix + "previous_position";
     public const string AmbiguousRow = ChannelIds.MissingSourceValuePrefix + "column_alignment";
     public const string EstimatedCourse = ChannelIds.MissingSourceValuePrefix + "measured_heading";
 

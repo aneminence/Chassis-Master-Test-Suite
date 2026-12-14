@@ -13,6 +13,7 @@ namespace Chassis_Master_Test_Suite.Analysis;
 /// </summary>
 public sealed class KmlTrackPoint
 {
+    internal bool TrackBreakBefore { get; init; }
     public double Longitude { get; init; }
     public double Latitude { get; init; }
     public double? AltitudeMeters { get; init; }
@@ -156,6 +157,8 @@ public static class KmlTrackImporter
             if (p.SpeedKph is not double recordedSpeed || !double.IsFinite(recordedSpeed))
                 channels[VehicleHeadingResolver.MissingSpeedKey] = 1;
             channels[ChannelEvidence.EstimatedCourse] = 1;
+            if (p.TrackBreakBefore)
+                channels[ChannelEvidence.TrackBreakBefore] = 1;
             // KML has no IMU. Keep legacy display zeroes, not zero-valued measurements.
             channels[ChannelIds.MissingSourceValuePrefix + ChannelIds.Longacc] = 1;
             channels[ChannelIds.MissingSourceValuePrefix + ChannelIds.Latacc] = 1;
@@ -270,6 +273,7 @@ public static class KmlTrackImporter
 
             points.Add(new KmlTrackPoint
             {
+                TrackBreakBefore = i > 0 && coords[i - 1] is null,
                 Longitude = lon,
                 Latitude = lat,
                 AltitudeMeters = alt,
