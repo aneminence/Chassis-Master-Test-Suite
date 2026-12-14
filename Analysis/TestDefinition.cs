@@ -83,11 +83,17 @@ public sealed class TestDefinition
         };
     }
 
-    /// <summary>Gate-to-gate: thresholds unused; Start/End are placeholders.</summary>
-    public static TestDefinition Gate() =>
+    // Capture the filters once so scoring and later CSV export use the same values.
+    public double? GateEntryMinKph { get; init; }
+    public double? GateEntryMaxKph { get; init; }
+
+    /// <summary>Gate-to-gate: Start/End threshold objects are placeholders, not entry filters.</summary>
+    public static TestDefinition Gate(double? minSpeedKph = null, double? maxSpeedKph = null) =>
         new()
         {
             Type = TestType.Gate,
+            GateEntryMinKph = minSpeedKph,
+            GateEntryMaxKph = maxSpeedKph,
             Start = new ThresholdCondition
             {
                 ChannelId = ChannelIds.Velocity,

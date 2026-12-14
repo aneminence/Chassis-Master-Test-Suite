@@ -40,9 +40,7 @@ public static class TestResultsCsvExporter
             sb.Append(r.Pass ? "Pass" : "Fail").Append(',');
             sb.Append(CsvEscape(r.FailReason));
 
-            var byHeader = r.PassMeasurements
-                .GroupBy(m => m.Header, StringComparer.Ordinal)
-                .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+            var byHeader = MeasurementsByHeader(r);
 
             foreach (var h in passHeaders)
             {
@@ -68,7 +66,14 @@ public static class TestResultsCsvExporter
             sb.AppendLine();
         }
 
-        if (definition is not null)
+        if (definition?.Type == TestType.Gate)
+        {
+            static string Bound(double? kph) => kph?.ToString("R", CultureInfo.InvariantCulture) ?? "unset";
+            sb.AppendLine();
+            sb.Append("# TestType=Gate EntryMin_kph=").Append(Bound(definition.GateEntryMinKph))
+                .Append(" EntryMax_kph=").AppendLine(Bound(definition.GateEntryMaxKph));
+        }
+        else if (definition is not null)
         {
             sb.AppendLine();
             sb.Append("# TestType=").Append(definition.Type)
@@ -91,6 +96,20 @@ public static class TestResultsCsvExporter
         File.WriteAllBytes(path, bytes);
     }
 
+    // The same channel/gate may be tested against two different limits.
+    // Keep both verdicts and retain the original first column name.
+    private static Dictionary<string, PassConditionMeasurement> MeasurementsByHeader(TestRunResult run)
+    {
+        var result = new Dictionary<string, PassConditionMeasurement>(StringComparer.Ordinal);
+        foreach (var m in run.PassMeasurements)
+        {
+            var header = m.Header;
+            for (int n = 2; !result.TryAdd(header, m); n++)
+                header = $"{m.Header} [{n}]";
+        }
+        return result;
+    }
+
     /// <summary>Stable union of Pass measurement headers across all runs (first-seen order).</summary>
     public static IReadOnlyList<string> CollectPassHeaders(IReadOnlyList<TestRunResult> runs)
     {
@@ -98,11 +117,9 @@ public static class TestResultsCsvExporter
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var r in runs)
         {
-            foreach (var m in r.PassMeasurements)
-            {
-                if (seen.Add(m.Header))
-                    list.Add(m.Header);
-            }
+            foreach (var header in MeasurementsByHeader(r).Keys)
+                if (seen.Add(header))
+                    list.Add(header);
         }
         return list;
     }

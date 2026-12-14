@@ -155,6 +155,14 @@ public static class KmlTrackImporter
             // untimed/no-speed KML track is stationary to the 3D heading resolver.
             if (p.SpeedKph is not double recordedSpeed || !double.IsFinite(recordedSpeed))
                 channels[VehicleHeadingResolver.MissingSpeedKey] = 1;
+            channels[ChannelEvidence.EstimatedCourse] = 1;
+            // KML has no IMU. Keep legacy display zeroes, not zero-valued measurements.
+            channels[ChannelIds.MissingSourceValuePrefix + ChannelIds.Longacc] = 1;
+            channels[ChannelIds.MissingSourceValuePrefix + ChannelIds.Latacc] = 1;
+            channels[ChannelIds.MissingSourceValuePrefix + ChannelIds.ZAccel] = 1;
+            channels[ChannelIds.MissingSourceValuePrefix + ChannelIds.YawRate] = 1;
+            if (!p.AltitudeMeters.HasValue)
+                channels[ChannelIds.MissingSourceValuePrefix + ChannelIds.Height] = 1;
             if (p.AccuracyMeters is double acc)
                 channels["kml_accuracy_m"] = acc;
 
@@ -211,7 +219,7 @@ public static class KmlTrackImporter
     {
         // 两步路 (and some exporters) emit ALL gx:coord first, then ALL when.
         // Spec allows interleaving; zip by index either way.
-        var coords = new List<(double Lon, double Lat, double? Alt)>();
+        var coords = new List<(double Lon, double Lat, double? Alt)?>();
         var whens = new List<DateTimeOffset?>();
 
         foreach (var child in trackEl.Elements())
@@ -221,6 +229,8 @@ public static class KmlTrackImporter
             {
                 if (TryParseCoord(child.Value, out var lon, out var lat, out var alt))
                     coords.Add((lon, lat, alt));
+                else
+                    coords.Add(null); // preserve alignment with timestamps and extended data
             }
             else if (local.Equals("when", StringComparison.OrdinalIgnoreCase))
             {
@@ -245,7 +255,8 @@ public static class KmlTrackImporter
         var points = new List<KmlTrackPoint>(count);
         for (var i = 0; i < count; i++)
         {
-            var (lon, lat, alt) = coords[i];
+            if (coords[i] is not { } coord) continue;
+            var (lon, lat, alt) = coord;
             DateTimeOffset? when = i < whens.Count ? whens[i] : null;
             double? speed = null;
             double? acc = null;
@@ -314,11 +325,10 @@ public static class KmlTrackImporter
         if (string.IsNullOrWhiteSpace(raw))
             return list;
 
-        foreach (var pair in raw.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var pair in raw.TrimEnd().TrimEnd(';').Split(';'))
         {
             var trimmed = pair.Trim();
-            if (trimmed.Length == 0)
-                continue;
+            // An empty interior slot is a missing observation, not a shorter series.
             var comma = trimmed.IndexOf(',');
             if (comma < 0)
             {

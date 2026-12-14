@@ -48,6 +48,8 @@ public partial class TestResultsPanel : UserControl
         NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals
     };
     private string? _liveScanConditions;
+    private string? _lastGateInputs;
+    private bool _refreshingPassChoices;
     private MathsSampleCache _mathsCache = new(MathsChannelStore.Instance.Definitions);
     private bool _liveCutoffInitialized;
     private DateTime _lastLivePollUtc;
@@ -122,6 +124,7 @@ public partial class TestResultsPanel : UserControl
             {
                 PopulateChannelCombo();
                 RefreshPassRowChannelOptions();
+                InvalidateChangedGateResults();
             }
             if (!Dispatcher.CheckAccess())
             {
@@ -150,9 +153,12 @@ public partial class TestResultsPanel : UserControl
             UpdateGateStatusHint();
             RefreshAnalysisGateCombos();
             RefreshLapGateChoices();
+            InvalidateChangedGateResults();
         };
         ApplyTypeDefaults();
-        EnsureDefaultPassCondition();
+        StartThresholdBox.TextChanged += (_, _) => InvalidateChangedGateResults();
+        EndThresholdBox.TextChanged += (_, _) => InvalidateChangedGateResults();
+        _passConditions.CollectionChanged += (_, _) => InvalidateChangedGateResults();
         if (PassConditionsHost is not null)
             PassConditionsHost.ItemsSource = _passConditions;
         if (SectorGatesHost is not null)
@@ -214,9 +220,9 @@ public partial class TestResultsPanel : UserControl
             AddPassButton.ToolTip = Loc.T("Results.AddPassTip");
         }
         if (StartLabel is not null)
-            StartLabel.Text = Loc.T("Results.Start");
+            StartLabel.Text = GetSelectedTestType() == TestType.Gate ? "Min kph" : Loc.T("Results.Start");
         if (EndLabel is not null)
-            EndLabel.Text = Loc.T("Results.End");
+            EndLabel.Text = GetSelectedTestType() == TestType.Gate ? "Max kph" : Loc.T("Results.End");
         if (ComputeButton is not null)
         {
             ComputeButton.Content = Loc.T("Results.Compute");
@@ -372,38 +378,22 @@ public partial class TestResultsPanel : UserControl
             row.ChannelOptions.Clear();
             foreach (var (id, label) in choices)
                 row.ChannelOptions.Add(new ChannelPickItem(id, label));
-
-            if (!string.IsNullOrWhiteSpace(prev) &&
-                choices.Any(c => string.Equals(c.Id, prev, StringComparison.OrdinalIgnoreCase)))
-            {
-                row.ChannelId = prev!;
-                return;
-            }
-
-            if (!string.IsNullOrWhiteSpace(prev) &&
-                !choices.Any(c => string.Equals(c.Id, prev, StringComparison.OrdinalIgnoreCase)))
-            {
-                // Keep orphan selection visible until data catches up / user changes it.
-                row.ChannelOptions.Insert(0, new ChannelPickItem(prev!, FormatChannelLabel(prev!)));
-                row.ChannelId = prev!;
-                return;
-            }
-
-            var prefer = choices.FirstOrDefault(c =>
-                string.Equals(c.Id, ChannelIds.Velocity, StringComparison.OrdinalIgnoreCase));
-            if (!string.IsNullOrEmpty(prefer.Id))
-                row.ChannelId = prefer.Id;
-            else if (choices.Count > 0)
-                row.ChannelId = choices[0].Id;
+            if (!string.IsNullOrWhiteSpace(prev) && !choices.Any(c => c.Id == prev))
+                row.ChannelOptions.Insert(0, new ChannelPickItem(prev, FormatChannelLabel(prev)));
+            row.ChannelId = prev;
         }
+        RefreshChoices(only, Apply);
+    }
 
-        if (only is not null)
-            Apply(only);
-        else
+    private void RefreshChoices(PassConditionRowVm? only, Action<PassConditionRowVm> apply)
+    {
+        _refreshingPassChoices = true;
+        try
         {
-            foreach (var row in _passConditions)
-                Apply(row);
+            if (only is not null) apply(only);
+            else foreach (var row in _passConditions) apply(row);
         }
+        finally { _refreshingPassChoices = false; }
     }
 
     private void TestTypeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -497,6 +487,7 @@ public partial class TestResultsPanel : UserControl
             ? $"Scanned {scannedFiles} file(s) / {scannedPoints} pts — no runs. Check thresholds."
             : $"Found {flat.Count} run(s) across {scannedFiles} file(s) ({scannedPoints} pts). Check rows to compare.";
         StatusText.Foreground = ThemeBrushes.TextSecondary();
+        ShowGateFailure(definition, flat);
     }
 
     /// <summary>
@@ -534,7 +525,7 @@ public partial class TestResultsPanel : UserControl
 
         var conditions = System.Text.Json.JsonSerializer.Serialize(new {
             definition,
-            pass = definition.Type == TestType.Gate ? BuildPassConditions() : null,
+            pass = definition.Type == TestType.Gate ? GateInputs() : null,
             finish = definition.Type == TestType.LapTime ? GetSelectedLapGate()?.Id : null,
             sectors = definition.Type == TestType.LapTime ? GetSelectedSectorGates().Select(g => g.Id) : null
         }, _conditionJsonOptions);
@@ -583,6 +574,7 @@ public partial class TestResultsPanel : UserControl
         _lastResults = Array.Empty<TestRunResult>();
         _lastAnnotated = Array.Empty<AnnotatedTestRun>();
         _lastDefinition = null;
+        _lastGateInputs = null;
         _seenLiveRunKeys.Clear();
         _liveScans.Clear();
 
@@ -626,6 +618,7 @@ public partial class TestResultsPanel : UserControl
         _lastResults = flat;
         _lastAnnotated = annotated;
         _lastDefinition = definition;
+        _lastGateInputs = definition.Type == TestType.Gate ? GateInputs() : null;
 
         foreach (var row in _rows)
             row.PropertyChanged -= ResultRow_PropertyChanged;
@@ -688,6 +681,7 @@ public partial class TestResultsPanel : UserControl
         _lastResults = flat;
         _lastAnnotated = annotated;
         _lastDefinition = definition;
+        _lastGateInputs = definition.Type == TestType.Gate ? GateInputs() : null;
 
         ApplyFastestHighlights();
         RebuildSectorColumns();
@@ -708,6 +702,16 @@ public partial class TestResultsPanel : UserControl
             last?.RunNumber ?? flat.Count,
             flat.Count);
         StatusText.Foreground = ThemeBrushes.TextSecondary();
+        ShowGateFailure(definition, newcomers.Select(a => a.Result));
+    }
+
+    private void ShowGateFailure(TestDefinition definition, IEnumerable<TestRunResult> results)
+    {
+        if (definition.Type != TestType.Gate) return;
+        var reason = GateRuleError() ?? results.FirstOrDefault(r => !r.Pass)?.FailReason;
+        if (string.IsNullOrEmpty(reason)) return;
+        StatusText.Text = reason;
+        StatusText.Foreground = ThemeBrushes.Danger();
     }
 
     private bool TryComputeRuns(
@@ -781,7 +785,7 @@ public partial class TestResultsPanel : UserControl
 
                 raw = GateRunEngine.Compute(
                     samples, startGate, endGate, passConditions,
-                    id => GateStore.Instance.Find(id), null, null, scan);
+                    id => GateStore.Instance.Find(id), definition.GateEntryMinKph, definition.GateEntryMaxKph, scan);
             }
             else
             {
@@ -912,7 +916,10 @@ public partial class TestResultsPanel : UserControl
         var type = GetSelectedTestType();
         if (type == TestType.Gate)
         {
-            definition = TestDefinition.Gate();
+            if (!GatePassCondition.TryEntrySpeeds(StartThresholdBox.Text, EndThresholdBox.Text,
+                out var minSpeed, out var maxSpeed, out error))
+                return false;
+            definition = TestDefinition.Gate(minSpeed, maxSpeed);
             return true;
         }
         if (type == TestType.LapTime)
@@ -967,14 +974,6 @@ public partial class TestResultsPanel : UserControl
                 }
 
                 definition = TestDefinition.CustomSpeed(start, end, channelId);
-                return true;
-
-            case TestType.Gate:
-                // Optional Min/Max speed filters are read later in Compute; placeholders OK.
-                definition = TestDefinition.Gate();
-                return true;
-            case TestType.LapTime:
-                definition = TestDefinition.LapTime();
                 return true;
 
             default:
@@ -1159,16 +1158,7 @@ public partial class TestResultsPanel : UserControl
         if (ChannelCombo?.SelectedItem is ComboBoxItem item && item.Tag is string tag)
             dto.ChannelId = tag;
 
-        foreach (var row in _passConditions)
-        {
-            dto.PassConditions.Add(new PassConditionSettingsDto
-            {
-                ChannelId = row.ChannelId,
-                MinText = row.MinText,
-                MaxText = row.MaxText,
-                AtGateId = row.AtGateId
-            });
-        }
+        dto.PassConditions.AddRange(_passConditions.Select(row => row.Settings()));
 
         return dto;
     }
@@ -1269,22 +1259,14 @@ public partial class TestResultsPanel : UserControl
             RenumberSectors();
 
             _passConditions.Clear();
-            if (dto.PassConditions is { Count: > 0 })
+            foreach (var p in dto.PassConditions ?? [])
             {
-                foreach (var p in dto.PassConditions)
-                {
-                    var row = CreatePassRow();
-                    row.ChannelId = string.IsNullOrWhiteSpace(p.ChannelId) ? ChannelIds.Velocity : p.ChannelId;
-                    row.MinText = p.MinText ?? "78";
-                    row.MaxText = p.MaxText ?? "83";
-                    if (p.AtGateId is Guid gid && GateStore.Instance.Find(gid) is not null)
-                        row.AtGateId = gid;
-                    _passConditions.Add(row);
-                }
-            }
-            else
-            {
-                EnsureDefaultPassCondition();
+                var row = CreatePassRow();
+                row.ChannelId = p?.ChannelId ?? "";
+                row.MinText = p?.MinText ?? "";
+                row.MaxText = p?.MaxText ?? "";
+                row.AtGateId = p?.AtGateId;
+                _passConditions.Add(row);
             }
             RefreshPassRowChannelOptions();
             RefreshPassRowGateItems();
@@ -1297,6 +1279,7 @@ public partial class TestResultsPanel : UserControl
         {
             _suppressTypeDefaults = false;
             UpdateGateStatusHint();
+            InvalidateChangedGateResults();
         }
     }
 
@@ -1312,22 +1295,62 @@ public partial class TestResultsPanel : UserControl
     }
 
 
-    private void EnsureDefaultPassCondition()
+    // Rules, referenced gates and formula definitions are part of the score.
+    // Do not append new live scores to, or export, rows for a different setup.
+    private string GateInputs() => System.Text.Json.JsonSerializer.Serialize(new
     {
-        if (_passConditions.Count > 0)
-            return;
-        _passConditions.Add(CreatePassRow());
+        minSpeed = StartThresholdBox.Text,
+        maxSpeed = EndThresholdBox.Text,
+        start = GateStore.Instance.StartGate,
+        end = GateStore.Instance.EndGate,
+        rules = _passConditions.Select(row => new
+        {
+            settings = row.Settings(),
+            gate = row.AtGateId is Guid id ? GateStore.Instance.Find(id) : null
+        }),
+        maths = MathsChannelStore.Instance.Definitions
+    }, _conditionJsonOptions);
+
+    private void InvalidateChangedGateResults()
+    {
+        if (_suppressTypeDefaults || _refreshingPassChoices) return;
+        if (_lastGateInputs is not null && _lastGateInputs != GateInputs())
+        {
+            ClearResults(resetLiveWatch: false);
+            _liveCutoffInitialized = false;
+            StatusText.Text = "Gate settings changed. Compute again.";
+            StatusText.Foreground = ThemeBrushes.TextSecondary();
+        }
+        if (GetSelectedTestType() != TestType.Gate) return;
+        if (GateRuleError() is string error)
+        {
+            StatusText.Text = error;
+            StatusText.Foreground = ThemeBrushes.Danger();
+        }
+        else if (_lastGateInputs is null)
+            UpdateGateStatusHint();
+    }
+
+    private string? GateRuleError()
+    {
+        if (!GatePassCondition.TryEntrySpeeds(StartThresholdBox.Text, EndThresholdBox.Text,
+            out _, out _, out var speedError))
+            return speedError;
+        int index = 0;
+        foreach (var rule in BuildPassConditions())
+        {
+            index++;
+            if (rule.ValidationError is string error) return $"Rule {index}: {error}";
+            if (GateStore.Instance.Find(rule.AtGateId) is not { IsValid: true })
+                return $"Rule {index}: At-gate missing or invalid";
+        }
+        return null;
     }
 
     private PassConditionRowVm CreatePassRow()
     {
         var row = new PassConditionRowVm();
-        row.RemoveRequested += r =>
-        {
-            if (_passConditions.Count <= 1)
-                return;
-            _passConditions.Remove(r);
-        };
+        row.PropertyChanged += (_, _) => InvalidateChangedGateResults();
         RefreshPassRowChannelOptions(row);
         RefreshPassRowGateItems(row);
         return row;
@@ -1341,8 +1364,6 @@ public partial class TestResultsPanel : UserControl
     private void RemovePassCondition_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement fe || fe.DataContext is not PassConditionRowVm row)
-            return;
-        if (_passConditions.Count <= 1)
             return;
         _passConditions.Remove(row);
     }
@@ -1358,43 +1379,16 @@ public partial class TestResultsPanel : UserControl
             row.GateChoices.Clear();
             foreach (var it in items)
                 row.GateChoices.Add(it);
-            if (prev is Guid id && items.Any(i => i.Id == id))
-                row.AtGateId = id;
-            else if (items.Count > 0)
-                row.AtGateId = items[0].Id;
-            else
-                row.AtGateId = null;
+            // An orphan is not permission to silently substitute the first gate.
+            if (prev is Guid id && !items.Any(i => i.Id == id))
+                row.GateChoices.Insert(0, new GatePickItem(id, $"(missing {id})"));
+            row.AtGateId = prev;
         }
-
-        if (only is not null)
-            Apply(only);
-        else
-        {
-            foreach (var row in _passConditions)
-                Apply(row);
-        }
+        RefreshChoices(only, Apply);
     }
 
-    private List<GatePassCondition> BuildPassConditions()
-    {
-        var list = new List<GatePassCondition>();
-        foreach (var row in _passConditions)
-        {
-            if (row.AtGateId is not Guid gid)
-                continue;
-            if (!TryParseThreshold(row.MinText, out var min) ||
-                !TryParseThreshold(row.MaxText, out var max))
-                continue;
-            list.Add(new GatePassCondition
-            {
-                ChannelId = string.IsNullOrWhiteSpace(row.ChannelId) ? ChannelIds.Velocity : row.ChannelId,
-                Min = Math.Min(min, max),
-                Max = Math.Max(min, max),
-                AtGateId = gid
-            });
-        }
-        return list;
-    }
+    private List<GatePassCondition> BuildPassConditions() =>
+        _passConditions.Select(row => GatePassCondition.FromSettings(row.Settings())).ToList();
 
     private bool _suppressAnalysisGateCombo;
 
@@ -1636,10 +1630,15 @@ public partial class TestResultsPanel : UserControl
             set { _atGateId = value; OnPropertyChanged(); }
         }
 
-        public event Action<PassConditionRowVm>? RemoveRequested;
-        public event PropertyChangedEventHandler? PropertyChanged;
+        public PassConditionSettingsDto Settings() => new()
+        {
+            ChannelId = ChannelId ?? "",
+            MinText = MinText ?? "",
+            MaxText = MaxText ?? "",
+            AtGateId = AtGateId
+        };
 
-        public void RequestRemove() => RemoveRequested?.Invoke(this);
+        public event PropertyChangedEventHandler? PropertyChanged;
 
         private void OnPropertyChanged([CallerMemberName] string? name = null) =>
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
@@ -1856,8 +1855,7 @@ public partial class TestResultsPanel : UserControl
             {
                 Label = m.Header,
                 ValueText = m.ValueText,
-                ToolTip = $"{m.Header} = {m.ValueText}  required {m.RangeText}" +
-                          (ok ? " OK" : " FAIL"),
+                ToolTip = ok ? $"{m.Header} = {m.ValueText}  required {m.RangeText} OK" : m.Failure,
                 ValueBrush = fg,
                 ChipBackground = bg
             };

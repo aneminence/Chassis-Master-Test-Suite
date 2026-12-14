@@ -173,25 +173,25 @@ public static class SimulatorTelemetryImporter
         if (!channels.TryGetValue("simTimeS", out var simTimeS) || !double.IsFinite(simTimeS))
             return null;
 
-        channels.TryGetValue("speedMps", out var speedMps);
+        var speedMps = channels.GetValueOrDefault("speedMps", double.NaN);
         if (!double.IsFinite(speedMps))
             speedMps = double.NaN;
 
         var speedKph = double.IsFinite(speedMps) ? speedMps * 3.6 : double.NaN;
 
-        channels.TryGetValue("accelMps2", out var longAcc);
+        var longAcc = channels.GetValueOrDefault("accelMps2", double.NaN);
         if (!double.IsFinite(longAcc)) longAcc = double.NaN;
-        channels.TryGetValue("lateralAccelMps2", out var latAcc);
+        var latAcc = channels.GetValueOrDefault("lateralAccelMps2", double.NaN);
         if (!double.IsFinite(latAcc)) latAcc = double.NaN;
-        channels.TryGetValue("verticalAccelMps2", out var vertAcc);
+        var vertAcc = channels.GetValueOrDefault("verticalAccelMps2", double.NaN);
         if (!double.IsFinite(vertAcc)) vertAcc = double.NaN;
 
-        channels.TryGetValue("yawRad", out var yawRad);
+        var yawRad = channels.GetValueOrDefault("yawRad", double.NaN);
         var headingDeg = double.IsFinite(yawRad)
             ? NormalizeHeadingDeg(yawRad * (180.0 / Math.PI))
             : double.NaN;
 
-        channels.TryGetValue("yawRateRadS", out var yawRateRadS);
+        var yawRateRadS = channels.GetValueOrDefault("yawRateRadS", double.NaN);
         var yawRateDegS = double.IsFinite(yawRateRadS)
             ? yawRateRadS * (180.0 / Math.PI)
             : double.NaN;
