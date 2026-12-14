@@ -7551,10 +7551,13 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool _remoteRecordTransition;
+
     private async void RemoteRecordStartButton_Click(
         object sender,
         RoutedEventArgs e)
     {
+        if (_remoteRecordTransition || _multiDeviceRecording.IsClosing) return;
         var remotes = _dataSourceSession.Remotes
             .Where(r => r.State == DataSourceState.Connected)
             .ToList();
@@ -7569,6 +7572,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        _remoteRecordTransition = true;
+        RefreshRemoteRecordButtons();
         try
         {
             var lines = new List<string>();
@@ -7581,7 +7586,7 @@ public partial class MainWindow : Window
                         .Where(id => id is not null)
                         .Select(id => id!.Value));
             }
-            catch (Exception localEx)
+            catch (AggregateException localEx) when (_multiDeviceRecording.IsRecording)
             {
                 lines.Add(Loc.T("Remote.LocalStartFailed", localEx.Message));
                 localPaths = _multiDeviceRecording.CurrentFilePaths;
@@ -7592,6 +7597,11 @@ public partial class MainWindow : Window
                 var name = remote.DeviceLabel ?? remote.DeviceId ?? remote.Endpoint;
                 try
                 {
+                    if (!_multiDeviceRecording.HasOpenDevice(remote.DeviceId ?? remote.Options.ExpectedDeviceId))
+                    {
+                        lines.Add($"{name}: record.start skipped (local file unavailable)");
+                        continue;
+                    }
                     var status = await remote.StartRecordingAsync();
                     lines.Add($"{name}: record.start → {status.State} ok={status.Ok} fileId={status.FileId ?? "-"}");
                 }
@@ -7624,12 +7634,18 @@ public partial class MainWindow : Window
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
+        finally
+        {
+            _remoteRecordTransition = false;
+            RefreshRemoteRecordButtons();
+        }
     }
 
     private async void RemoteRecordStopButton_Click(
         object sender,
         RoutedEventArgs e)
     {
+        if (_remoteRecordTransition) return;
         var remotes = _dataSourceSession.Remotes
             .Where(r => r.State == DataSourceState.Connected)
             .ToList();
@@ -7644,6 +7660,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        _remoteRecordTransition = true;
+        RefreshRemoteRecordButtons();
         try
         {
             var lines = new List<string>();
@@ -7695,6 +7713,11 @@ public partial class MainWindow : Window
                 "CMTS Remote",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
+        }
+        finally
+        {
+            _remoteRecordTransition = false;
+            RefreshRemoteRecordButtons();
         }
     }
 
@@ -8266,7 +8289,7 @@ public partial class MainWindow : Window
 
     private async void OnRemoteStateChangedForLocalRecording(object? sender, DataSourceState state)
     {
-        if (sender is not CMTSRemoteDataSource remote || !_multiDeviceRecording.IsRecording)
+        if (sender is not CMTSRemoteDataSource remote)
             return;
         var identity = TryGetRemoteIdentity(remote);
         if (identity is null) return;
@@ -8277,9 +8300,13 @@ public partial class MainWindow : Window
             // A busy dispatcher must not delay closing/reopening until after
             // the first samples from the next connection arrive.
             if (state == DataSourceState.Connected)
-                _multiDeviceRecording.EnsureDevice(id, identity.Value.Label);
+                await _multiDeviceRecording.EnsureDeviceAsync(id, identity.Value.Label).ConfigureAwait(false);
             else
-                await _multiDeviceRecording.StopDeviceAsync(id).ConfigureAwait(false);
+            {
+                _recordingSession.MarkInterrupted(id);
+                if (_multiDeviceRecording.IsRecording)
+                    await _multiDeviceRecording.StopDeviceAsync(id, interrupted: true).ConfigureAwait(false);
+            }
         }
         catch (Exception error)
         {
@@ -8354,9 +8381,9 @@ public partial class MainWindow : Window
     {
         var on = _dataSourceSession.Remotes.Any(r => r.State == DataSourceState.Connected);
         if (RemoteRecordStartButton is not null)
-            RemoteRecordStartButton.IsEnabled = on;
+            RemoteRecordStartButton.IsEnabled = on && !_remoteRecordTransition && !_multiDeviceRecording.IsClosing;
         if (RemoteRecordStopButton is not null)
-            RemoteRecordStopButton.IsEnabled = on || _multiDeviceRecording.IsRecording;
+            RemoteRecordStopButton.IsEnabled = !_remoteRecordTransition && (on || _multiDeviceRecording.IsRecording);
     }
 
     private void UpdateRemoteButtonContent()

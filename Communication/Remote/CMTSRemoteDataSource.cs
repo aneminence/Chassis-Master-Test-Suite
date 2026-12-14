@@ -22,6 +22,7 @@ public sealed class CMTSRemoteDataSource : IDataSource
     private long _lost;
     private long _outOfOrder;
     private long? _lastSeq;
+    private bool _firstAfterConnect;
 
     private DataSourceState _state = DataSourceState.Disconnected;
     private int _started;
@@ -336,7 +337,7 @@ public sealed class CMTSRemoteDataSource : IDataSource
                 UpdateRecordState(ack.RecordState!);
 
             _lastError = null;
-            _lastSeq = null; // A reconnected producer may have restarted.
+            BeginSequenceWindow();
             SetState(DataSourceState.Connected);
 
             var subId = Guid.NewGuid().ToString("N");
@@ -563,11 +564,17 @@ public sealed class CMTSRemoteDataSource : IDataSource
         }
     }
 
+    // The handshake validates the device identity. A forward sequence
+    // continues the previous stream, a rollback starts a new baseline.
+    internal void BeginSequenceWindow() => _firstAfterConnect = true;
+
     private long TrackSequence(ulong seq)
     {
         // The parser stores the wire sequence's bits in signed VehicleSample.Sequence.
         // Compare as unsigned instead of overflowing signed +1 at the boundary.
         ulong? high = unchecked((ulong?)_lastSeq);
+        if (_firstAfterConnect && high.HasValue && seq < high.Value) high = null;
+        _firstAfterConnect = false;
         var gap = RecordingGap.Observe(ref high, seq, out var late);
         _lastSeq = unchecked((long?)high);
         if (gap > 0)

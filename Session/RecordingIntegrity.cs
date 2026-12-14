@@ -16,18 +16,20 @@ public sealed record RecordingReport(
     long QueueRejected, long Unconfirmed, long InFlight, long? NetworkGaps,
     bool Closed, string? Error)
 {
-    public bool Incomplete => (Closed && Received == 0) || Error is not null || QueueRejected > 0 || Unconfirmed > 0 || NetworkGaps > 0;
+    public int Interruptions { get; init; }
+    public bool Incomplete => Interruptions > 0 || (Closed && Received == 0) || Error is not null || QueueRejected > 0 || Unconfirmed > 0 || NetworkGaps > 0;
 
     public string Describe() =>
         $"{VehicleId} · {FileName} · {(Incomplete ? "不完整" : Closed ? "已关闭" : "录制中")} " +
         $"接收 {Received}，已确认 {Stored}，队列拒收 {QueueRejected}，未确认 {Unconfirmed}，" +
         $"在途 {InFlight}，网络缺号 {NetworkGaps?.ToString() ?? "N/A"}" +
+        (Interruptions == 0 ? "" : $"，连接中断 {Interruptions}") +
         (Error is null ? "" : $"，错误 {Error}");
 }
 
 /// <summary>
 /// One writer lifetime including sidecar persistence. Session locks serialize
-/// admission and close. The writer worker never needs those locks.
+/// admission and close. File I/O runs outside the admission lock.
 /// </summary>
 internal sealed class RecordingOutput
 {
@@ -36,10 +38,16 @@ internal sealed class RecordingOutput
         public long Received;
         public long Rejected;
         public long? Gaps;
+        public int Interruptions;
+        public bool Interrupted;
     }
 
     private readonly Dictionary<string, Counts> _rows = new(StringComparer.Ordinal);
-    private readonly VboRecorder _writer;
+    private VboRecorder? _writer;
+    private readonly string? _pendingName;
+    private Queue<VehicleSample>? _pending;
+    internal const int OpeningCapacity = 10000;
+    public Task Opened { get; } = Task.CompletedTask;
     private readonly string _initialId;
     private volatile string? _summaryError;
     private Task? _close;
@@ -51,11 +59,52 @@ internal sealed class RecordingOutput
         _initialId = initialId;
     }
 
-    public string FilePath => _writer.FilePath;
-    public Task Completion => _close ?? _writer.Completion;
-    public long DroppedSamples => _writer.DroppedSamples;
+    // Register the segment before returning to the source. Only the worker
+    // touches the filesystem. Admission stays FIFO even during the handoff.
+    public RecordingOutput(string id, string stem, object gate, Func<VboRecorder> create)
+    {
+        _initialId = id;
+        _pending = new();
+        _pendingName = stem + ".vbo";
+        Opened = Task.Run(() =>
+        {
+            VboRecorder writer;
+            try { writer = create(); }
+            catch
+            {
+                lock (gate) _pending = null;
+                throw;
+            }
+            while (true)
+            {
+                lock (gate)
+                {
+                    if (!_pending.TryDequeue(out var sample))
+                    {
+                        _pending = null;
+                        _writer = writer;
+                        return;
+                    }
+                    if (!writer.TryWrite(sample)) _rows[id].Rejected++;
+                }
+            }
+        });
+    }
+
+    public string FilePath => _writer?.FilePath ?? _pendingName!;
+    public bool HasPath => _writer is not null;
+    public Task Completion => _close ?? _writer?.Completion ?? Opened;
+    public long DroppedSamples => _writer?.DroppedSamples ?? 0;
 
     public void BreakContinuity() => _previousDevice = null;
+
+    public void MarkInterrupted(string id)
+    {
+        if (_previousDevice != id || !_rows.TryGetValue(id, out var counts) || counts.Interrupted)
+            return;
+        counts.Interrupted = true;
+        counts.Interruptions++;
+    }
 
     public void Write(VehicleSample sample)
     {
@@ -71,24 +120,32 @@ internal sealed class RecordingOutput
         }
 
         _previousDevice = id;
+        counts.Interrupted = false;
         counts.Received++;
-        if (!_writer.TryWrite(sample))
+        if (_writer is null)
+        {
+            if (_pending is null) return;
+            if (_pending.Count < OpeningCapacity) _pending.Enqueue(sample);
+            else counts.Rejected++;
+        }
+        else if (!_writer.TryWrite(sample))
             counts.Rejected++;
     }
 
     public RecordingReport[] Snapshot()
     {
-        var status = _writer.Completion.Status;
+        var completion = _writer?.Completion ?? Opened;
+        var status = completion.Status;
         var done = status == TaskStatus.RanToCompletion;
         var fault = status is TaskStatus.Faulted or TaskStatus.Canceled;
-        var error = _summaryError ?? FailureName(_writer.Completion);
-        var closed = _close is { IsCompleted: true };
+        var error = _summaryError ?? FailureName(completion);
+        var closed = Opened.IsFaulted || _close is { IsCompleted: true };
         RecordingReport Row(string id, Counts c)
         {
             var accepted = c.Received - c.Rejected;
-            return new(id, Path.GetFileName(FilePath), c.Received,
+            return new(id, Path.GetFileName(FilePath) + (Opened.IsFaulted ? " (not opened)" : ""), c.Received,
                 done ? accepted : 0, c.Rejected, fault ? accepted : 0,
-                done || fault ? 0 : accepted, c.Gaps, closed, error);
+                done || fault ? 0 : accepted, c.Gaps, closed, error) { Interruptions = c.Interruptions };
         }
 
         return _rows.Count == 0
@@ -96,7 +153,13 @@ internal sealed class RecordingOutput
             : _rows.Select(p => Row(p.Key, p.Value)).ToArray();
     }
 
-    public Task StopAsync() => _close ??= FinishAsync(_writer.StopAsync());
+    public Task StopAsync() => _close ??= CloseAsync();
+
+    private async Task CloseAsync()
+    {
+        await Opened.ConfigureAwait(false);
+        await FinishAsync(_writer!.StopAsync()).ConfigureAwait(false);
+    }
 
     private static string? FailureName(Task task) => task.IsCanceled
         ? nameof(OperationCanceledException)
@@ -114,6 +177,7 @@ internal sealed class RecordingOutput
             // report, and never replace the original I/O exception.
             try
             {
+                await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
                 var reports = Snapshot().Select(r => r with { Closed = true }).ToArray();
                 await using var stream = new FileStream(FilePath + ".integrity.json",
                     FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true);

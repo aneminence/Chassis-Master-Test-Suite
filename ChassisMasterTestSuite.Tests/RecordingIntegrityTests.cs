@@ -17,6 +17,95 @@ public class RecordingIntegrityTests : IDisposable
         NetworkGapBefore = gap
     };
 
+    [Theory]
+    [InlineData(151, 50)]
+    [InlineData(1, 0)]
+    public async Task Reconnect_RecordsBoundaryAndRebasesOnlyOnRollback(int resumed, int missing)
+    {
+        await using var left = new MultiDeviceRecordingSession(_dir);
+        await using var right = new RecordingSession(() => RecordingSession.CreateDefaultRecorder(_dir, DateTime.Now));
+        var bus = new DataBus(8, new LiveRecordingRouter(new LiveVehicleRoster(), right, left).Record);
+        using var remote = new CMTSRemoteDataSource(bus, new CMTSRemoteOptions { Host = "localhost" });
+        void Send(int seq) => remote.HandleIncoming(JsonSerializer.Serialize(new
+        {
+            v = 1, type = "stream.sample", deviceId = "A",
+            payload = new { seq, measureTimeMs = 1700000000000L + seq * 10L, speedKph = seq }
+        }));
+
+        left.Start([("A", null)]);
+        right.ApplyState(RecordingState.Recording);
+        Send(100);
+        right.MarkInterrupted("A");
+        right.MarkInterrupted("A"); // Multiple state changes during one outage.
+        var old = await left.StopDeviceAsync("A", interrupted: true);
+        remote.BeginSequenceWindow();
+        var opening = left.EnsureDeviceAsync("A");
+        Send(resumed);
+        Send(resumed + 1);
+        await opening;
+        await Task.WhenAll(left.StopAsync(), right.StopAsync());
+
+        Assert.Equal(missing, remote.Stats.Lost);
+        Assert.Equal(0, remote.Stats.OutOfOrder);
+        var focused = Assert.Single(right.Reports);
+        Assert.Equal(missing, focused.NetworkGaps);
+        foreach (var row in new[] { focused, left.Reports.Single(r => r.FileName == Path.GetFileName(old)) })
+        {
+            Assert.True(row.Incomplete);
+            Assert.Equal(1, row.Interruptions);
+            var json = File.ReadAllText(Path.Combine(_dir, row.FileName + ".integrity.json"));
+            Assert.Equal(row, Assert.Single(JsonSerializer.Deserialize<RecordingReport[]>(json)!));
+        }
+        Assert.False(left.Reports.Single(r => r.Stored == 2).Incomplete);
+    }
+
+    [Fact]
+    public async Task BlockedOpen_IsBoundedAndDoesNotBlockOtherDevicesOrLoseStop()
+    {
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var left = new MultiDeviceRecordingSession(_dir, (dir, stem) =>
+        {
+            if (stem.EndsWith("_A", StringComparison.Ordinal))
+            {
+                entered.SetResult();
+                if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+            }
+            return RecordingSession.CreateNamedRecorder(dir, stem);
+        });
+        left.Start([("B", null)]);
+        var bus = new DataBus(4, left.TryWrite);
+        try
+        {
+            var first = Task.Run(() => bus.TryPublish(S("A", 1)));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(await first.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.True(await Task.Run(() => bus.TryPublish(S("B", 1))).WaitAsync(TimeSpan.FromSeconds(5)));
+            for (int i = 2; i <= RecordingOutput.OpeningCapacity + 1; i++)
+                left.TryWrite(S("A", i));
+            Assert.Equal(1, left.Reports.Single(r => r.VehicleId == "A").QueueRejected);
+            var stop = left.StopAsync();
+            Assert.False(stop.IsCompleted);
+            Assert.True(left.HasPendingRecording);
+            Assert.True(left.IsClosing);
+            Assert.Throws<InvalidOperationException>(() => left.Start([("B", null)]));
+            release.Set();
+            var paths = await stop.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.Equal(2, paths.Count);
+            Assert.False(left.HasPendingRecording);
+            Assert.False(left.IsClosing);
+            Assert.Equal(1, left.Reports.Single(r => r.VehicleId == "B").Stored);
+            var a = left.Reports.Single(r => r.VehicleId == "A");
+            CheckBalance(a);
+            Assert.Equal(RecordingOutput.OpeningCapacity, a.Stored);
+            Assert.Equal(1, a.QueueRejected);
+            Assert.True(a.Incomplete);
+            left.Start([("B", null)]);
+            await left.StopAsync();
+        }
+        finally { release.Set(); }
+    }
+
     [Fact]
     public async Task DisplayOverflow_RemoteAndFocusedRecordingsStayIndependent()
     {
@@ -65,7 +154,7 @@ public class RecordingIntegrityTests : IDisposable
         var first = true;
         var left = new MultiDeviceRecordingSession(_dir, (dir, stem) =>
         {
-            if (first)
+            if (stem.EndsWith("_A", StringComparison.Ordinal) && first)
             {
                 first = false;
                 return new VboRecorder(Path.Combine(dir, "blocked.vbo"), null, slow, capacity: 2);
@@ -217,6 +306,8 @@ public class RecordingIntegrityTests : IDisposable
         Assert.True(bus.TryPublish(S("A", 1)));
         Assert.True(bus.TryPublish(S("A", 4, 2)));
         Assert.True(bus.TryPublish(S("B", 1)));
+        Assert.True(SpinWait.SpinUntil(() => left.Reports.Any(r => r.Error != null),
+            TimeSpan.FromSeconds(5)));
         fail = false;
         left.EnsureDevice("A");
         Assert.True(bus.TryPublish(S("A", 5)));

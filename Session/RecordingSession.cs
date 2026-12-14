@@ -177,6 +177,13 @@ public sealed class RecordingSession : IDisposable, IAsyncDisposable
         }
     }
 
+    internal void MarkInterrupted(string id)
+    {
+        lock (_gate)
+            if (_state == RecordingState.Recording)
+                _recorder?.MarkInterrupted(id);
+    }
+
     public void Dispose() => DisposeAsync().GetAwaiter().GetResult();
 
     public ValueTask DisposeAsync()
