@@ -20,7 +20,7 @@ public sealed class UdpReceiver : IDataSource
     private long _lostPackets;
     private long _outOfOrderPackets;
 
-    private long _lastSequence = -1;
+    private ulong? _lastSequence;
 
     private DataSourceState _state = DataSourceState.Disconnected;
     private Task? _runTask;
@@ -84,6 +84,7 @@ public sealed class UdpReceiver : IDataSource
             return Task.CompletedTask;
         }
 
+        _lastSequence = null;
         SetState(DataSourceState.Connecting);
         LastError = null;
 
@@ -197,12 +198,13 @@ public sealed class UdpReceiver : IDataSource
             Interlocked.Increment(
                 ref _validPackets);
 
-            CheckSequence(packet.Sequence);
+            var gap = CheckSequence(packet.Sequence);
 
             var sample = new VehicleSample
             {
                 Timestamp = packet.Timestamp,
                 Sequence = packet.Sequence,
+                NetworkGapBefore = gap,
 
                 SpeedKph = packet.SpeedKph,
 
@@ -268,26 +270,16 @@ public sealed class UdpReceiver : IDataSource
     /// <summary>
     /// 检查数据包序号连续性。
     /// </summary>
-    private void CheckSequence(long sequence)
+    private long? CheckSequence(long sequence)
     {
-        if (_lastSequence >= 0)
-        {
-            if (sequence > _lastSequence + 1)
-            {
-                var lost = sequence - _lastSequence - 1;
-
-                Interlocked.Add(
-                    ref _lostPackets,
-                    lost);
-            }
-            else if (sequence <= _lastSequence)
-            {
-                Interlocked.Increment(
-                    ref _outOfOrderPackets);
-            }
-        }
-
-        _lastSequence = sequence;
+        if (sequence < 0) return null;
+        var duplicate = (ulong)sequence == _lastSequence;
+        var gap = RecordingGap.Observe(ref _lastSequence, (ulong)sequence, out var late);
+        if (gap > 0)
+            Interlocked.Exchange(ref _lostPackets, RecordingGap.Add(Interlocked.Read(ref _lostPackets), gap));
+        if (late || duplicate)
+            Interlocked.Increment(ref _outOfOrderPackets);
+        return gap;
     }
 
     private void SetState(DataSourceState state)

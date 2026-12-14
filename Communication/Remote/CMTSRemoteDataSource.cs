@@ -22,6 +22,7 @@ public sealed class CMTSRemoteDataSource : IDataSource
     private long _lost;
     private long _outOfOrder;
     private long? _lastSeq;
+    private bool _firstAfterConnect;
 
     private DataSourceState _state = DataSourceState.Disconnected;
     private int _started;
@@ -336,6 +337,7 @@ public sealed class CMTSRemoteDataSource : IDataSource
                 UpdateRecordState(ack.RecordState!);
 
             _lastError = null;
+            BeginSequenceWindow();
             SetState(DataSourceState.Connected);
 
             var subId = Guid.NewGuid().ToString("N");
@@ -415,7 +417,7 @@ public sealed class CMTSRemoteDataSource : IDataSource
         return Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
     }
 
-    private void HandleIncoming(string json)
+    internal void HandleIncoming(string json)
     {
         Interlocked.Increment(ref _received);
 
@@ -472,7 +474,7 @@ public sealed class CMTSRemoteDataSource : IDataSource
         if (mapped.Sample is null)
             return;
 
-        TrackSequence(mapped.Seq);
+        mapped.Sample.NetworkGapBefore = TrackSequence(mapped.Seq);
         Interlocked.Increment(ref _valid);
 
         if (!string.IsNullOrWhiteSpace(mapped.Sample.VehicleId))
@@ -562,18 +564,24 @@ public sealed class CMTSRemoteDataSource : IDataSource
         }
     }
 
-    private void TrackSequence(ulong seq)
-    {
-        var asLong = unchecked((long)seq);
-        var prev = _lastSeq;
-        _lastSeq = asLong;
-        if (prev is null)
-            return;
+    // The handshake validates the device identity. A forward sequence
+    // continues the previous stream, a rollback starts a new baseline.
+    internal void BeginSequenceWindow() => _firstAfterConnect = true;
 
-        if (asLong > prev.Value + 1)
-            Interlocked.Add(ref _lost, asLong - prev.Value - 1);
-        else if (asLong < prev.Value)
+    private long TrackSequence(ulong seq)
+    {
+        // The parser stores the wire sequence's bits in signed VehicleSample.Sequence.
+        // Compare as unsigned instead of overflowing signed +1 at the boundary.
+        ulong? high = unchecked((ulong?)_lastSeq);
+        if (_firstAfterConnect && high.HasValue && seq < high.Value) high = null;
+        _firstAfterConnect = false;
+        var gap = RecordingGap.Observe(ref high, seq, out var late);
+        _lastSeq = unchecked((long?)high);
+        if (gap > 0)
+            Interlocked.Exchange(ref _lost, RecordingGap.Add(Interlocked.Read(ref _lost), gap));
+        if (late)
             Interlocked.Increment(ref _outOfOrder);
+        return gap;
     }
 
     private void UpdateRecordState(string state)

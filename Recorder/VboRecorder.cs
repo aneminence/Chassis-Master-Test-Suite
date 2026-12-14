@@ -116,7 +116,7 @@ public sealed class VboRecorder : IDisposable, IAsyncDisposable
     // RecordingSession reserves a unique name with FileMode.CreateNew. Keep
     // that handle open so another process cannot claim it before we write.
     internal VboRecorder(string filePath, SessionMetadata? session, Stream? reservedStream,
-        string[]? extraColumns = null, DateTimeOffset? captureOrigin = null)
+        string[]? extraColumns = null, DateTimeOffset? captureOrigin = null, int capacity = 10000)
     {
         FilePath = filePath;
         _extraColumns = extraColumns ?? Array.Empty<string>();
@@ -151,7 +151,7 @@ public sealed class VboRecorder : IDisposable, IAsyncDisposable
         _flushStopwatch.Start();
 
         _channel = Channel.CreateBounded<VehicleSample>(
-            new BoundedChannelOptions(10000)
+            new BoundedChannelOptions(capacity)
             {
                 FullMode = BoundedChannelFullMode.Wait,
                 SingleWriter = false,
@@ -194,7 +194,7 @@ public sealed class VboRecorder : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// 已经写入磁盘的数据行数。
+    /// 已交给 StreamWriter 的行数；不代表成功落盘，须另核 Completion。
     /// </summary>
     public long RowCount => Interlocked.Read(ref _rowCount);
 
