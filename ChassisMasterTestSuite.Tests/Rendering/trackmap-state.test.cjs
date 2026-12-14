@@ -176,7 +176,7 @@ function pickScene(entityId, visible = true) {
       { id: 7, isVisible: ${visible}, points: [[0, 0, 0, 100], [0.01, 0, 0, 900]] }
     ] };
     const entity = { id: ${JSON.stringify(entityId)} };
-    const cursorPoint = undefined;
+    const cursorPoint = undefined, compareCursorPoints = [];
     const trackRenderKeys = new Map([["track-7-0", {
       entity, trackId: 7, points: sceneState.tracks[0].points, ground: true
     }]]);

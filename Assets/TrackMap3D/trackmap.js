@@ -853,7 +853,11 @@
   function setCursors(points) {
     if (!viewer) return;
     if (chaseVehicle) releaseChaseCamera();
-    compareCursorPoints = Array.isArray(points) ? points : [];
+    // Redrawing existing cursors must not make an old selection current.
+    if (points !== compareCursorPoints) {
+      compareCursorPoints = Array.isArray(points)
+        ? points.map(point => ({ ...point, pickRevision: sceneState.sceneRevision })) : [];
+    }
     cursorPoint = undefined;
     clearVehicleCursor();
     const keep = new Set();
@@ -1117,9 +1121,25 @@
 
     // Resolve the closest segment first. A vertex of another pass may be closer
     // than either endpoint of a long segment. Only return a real source index.
-    const cursor = cursorPoint?.trackId === trackId && cursorPoint.pickRevision === sceneState.sceneRevision
-      ? cursorPoint.sampleIndex : undefined;
+    const matches = (cursorPoint ? [cursorPoint] : compareCursorPoints).filter(point =>
+      point.trackId === trackId && point.pickRevision === sceneState.sceneRevision);
+    const cursor = matches.length === 1 ? matches[0].sampleIndex : undefined;
     let nearest, best = Infinity, bestTime = Infinity, clipped = false, ambiguous = false;
+    function consider(index, distance) {
+      // Truly overlapping passes within one entity have no distinct pick ID.
+      // Prefer temporal continuity only for ties, and only on this track.
+      const time = Number.isFinite(cursor) ? Math.abs(index - cursor) : Infinity;
+      const tied = Math.abs(distance - best) <= 1e-12;
+      if (distance < best - 1e-12 || (tied && time < bestTime)) {
+        nearest = index;
+        best = distance;
+        bestTime = time;
+        ambiguous = false;
+      } else if (tied && index !== nearest && time === bestTime) {
+        ambiguous = true;
+      }
+    }
+
     let a = offset(0);
     for (let i = 1; i < points.length; i++) {
       const b = offset(i);
@@ -1132,19 +1152,9 @@
         const length2 = dx * dx + dy * dy;
         const t = length2 ? Math.max(0, Math.min(1, -(start.x * dx + start.y * dy) / length2)) : 0;
         const distance = Math.hypot(start.x + t * dx, start.y + t * dy);
-        const index = points[!a || t > 0.5 ? i : i - 1][3];
-        // Truly overlapping passes within one entity have no distinct pick ID.
-        // Prefer temporal continuity only for ties, and only on this track.
-        const time = Number.isFinite(cursor) ? Math.abs(index - cursor) : Infinity;
-        const tied = Math.abs(distance - best) <= 1e-12;
-        if (distance < best - 1e-12 || (tied && time < bestTime)) {
-          nearest = index;
-          best = distance;
-          bestTime = time;
-          ambiguous = false;
-        } else if (tied && index !== nearest && time === bestTime) {
-          ambiguous = true;
-        }
+        consider(points[!a || t > 0.5 ? i : i - 1][3], distance);
+        // A vertical segment can project to one pixel with two real samples.
+        if (a && b && length2 === 0) consider(points[i][3], distance);
       }
       a = b;
     }

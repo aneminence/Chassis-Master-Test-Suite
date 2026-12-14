@@ -226,7 +226,15 @@ function clickHarness() {
     text.ambiguousPick = 'Ambiguous';
     let dismissNotice, cursorAnimation;
     function setTimeout(fn) { dismissNotice = fn; }
-    function clearCompareCursorEntities() {}
+    const compareCursorEntities = new Map(), chaseVehicle = false;
+    const cursorBoxLengthM = 5, cursorBoxWidthM = 2, cursorBoxHeightM = 1.5;
+    Cesium.Cartesian3 = Object.assign(class {}, Cesium.Cartesian3);
+    Cesium.HeightReference = { NONE: 0 };
+    Cesium.Color.fromCssColorString = color => ({ withAlpha: () => color });
+    function clearVehicleCursor() {}
+    function applyCursorBox() {}
+    ${extract('clearCompareCursorEntities')}
+    ${extract('setCursors')}
     function cursorPosition() { return { pitch: 0 }; }
     function absoluteCursorPosition() {}
     function cursorOrientation() {}
@@ -347,4 +355,33 @@ test('coincident passes within one recorded entity require a decisive cursor on 
   assert.equal(JSON.parse(run('click("track-3-0", .06)')).sampleIndex, 400); // Shared vertex.
   run('for (const p of pts.slice(401)) p[1] = .001; updateTracks()');
   assert.equal(JSON.parse(run('click("track-3-0", .03, .001)')).sampleIndex, 700);
+});
+
+test('only one current comparison cursor on the picked track can resolve a tie', () => {
+  const run = clickHarness();
+  run(`sceneState.altitudeMode = "recorded";
+    sceneState.tracks = [{id: 3, hasAltitude: true, points: [
+      [0,0,10,1], [.01,0,10,2], [0,0,10,3]]}];
+    updateTracks();
+    const first = {trackId: 3, sampleIndex: 1}, last = {trackId: 3, sampleIndex: 3};
+    setCursors([first, last]);`);
+  assert.equal(run('click("track-3-0", .02)'), undefined);
+  run('setCursors([{trackId: 4, sampleIndex: 1}, last])');
+  assert.equal(JSON.parse(run('click("track-3-0", .02)')).sampleIndex, 3);
+  run('sceneState.sceneRevision++; updateTracks()');
+  assert.equal(run('click("track-3-0", .02)'), undefined);
+});
+
+test('both samples at a projected vertical endpoint participate in tie breaking', () => {
+  const run = clickHarness();
+  run(`sceneState.altitudeMode = "recorded";
+    sceneState.tracks = [{id: 3, hasAltitude: true, points: [
+      [0,0,10,1], [.01,0,10,2], [.01,0,20,3]]}];
+    Cesium.SceneTransforms.worldToWindowCoordinates = (_, p) => ({x: p[0], y: p[1]});
+    updateTracks();`);
+  assert.equal(run('click("track-3-0", .01)'), undefined);
+  for (const sampleIndex of [2, 3]) {
+    run(`setCursor({trackId: 3, sampleIndex: ${sampleIndex}})`);
+    assert.equal(JSON.parse(run('click("track-3-0", .01)')).sampleIndex, sampleIndex);
+  }
 });
