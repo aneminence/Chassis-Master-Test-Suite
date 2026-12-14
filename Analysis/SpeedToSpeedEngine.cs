@@ -243,12 +243,17 @@ public static class SpeedToSpeedEngine
         if (sample.Channels.ContainsKey(missingKey))
             return double.NaN;
 
+        if (IsVelocity(channelId))
+        {
+            var speed = sample.Channels.TryGetValue(channelId, out var measured) ? measured : sample.SpeedKph;
+            return ValidSpeed(speed) ? speed : double.NaN;
+        }
+
         if (sample.Channels.TryGetValue(channelId, out var value))
             return value;
 
         // The typed core fields are legitimate even when a producer omits the
         // Channels dictionary. Optional/custom IDs do not have a numeric-zero fallback.
-        if (IsVelocity(channelId)) return sample.SpeedKph;
         if (string.Equals(channelId, ChannelIds.Longacc, StringComparison.OrdinalIgnoreCase))
             return sample.LongitudinalAcceleration;
         if (string.Equals(channelId, ChannelIds.Latacc, StringComparison.OrdinalIgnoreCase))
@@ -331,11 +336,13 @@ public static class SpeedToSpeedEngine
 
             if (odometerValid)
             {
-                odometerValid = a.Channels.TryGetValue(ChannelIds.DistanceTraveled, out var d0);
-                odometerValid &= b.Channels.TryGetValue(ChannelIds.DistanceTraveled, out var d1)
-                    && double.IsFinite(d0) && double.IsFinite(d1) && d0 >= 0 && d1 >= d0;
-                if (odometerValid)
+                if (!b.Channels.ContainsKey(ChannelIds.MissingDistanceStepKey)
+                    && a.Channels.TryGetValue(ChannelIds.DistanceTraveled, out var d0)
+                    && b.Channels.TryGetValue(ChannelIds.DistanceTraveled, out var d1)
+                    && double.IsFinite(d0) && double.IsFinite(d1) && d0 >= 0 && d1 >= d0)
                     odometerDistance += (d1 - d0) * (to - from);
+                else
+                    odometerValid = false;
             }
         }
 

@@ -6,20 +6,15 @@ namespace ChassisMasterTestSuite.Tests;
 public class TestResultsLiveMergeTests
 {
     [Fact]
-    public void TakeNewCompletedRuns_skips_history_at_or_before_cutoff()
+    public void WatchStart_skips_history_when_the_live_buffer_evicts_old_samples()
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var computed = new[]
-        {
-            Annotate(Result(1, 1000, 2000)),
-            Annotate(Result(2, 3000, 4000)),
-        };
+        var rows = new[] { Sample(1), Sample(2), Sample(3), Sample(4), Sample(5) };
+        var watch = new TestResultsLiveMerge.WatchStart(new[] { Source("A", rows[..3]) });
+        var computed = new[] { Result(1, 1, 2, 1), Result(2, 3, 4, 2) };
 
-        var added = TestResultsLiveMerge.TakeNewCompletedRuns(computed, seen, cutoffEndMs: 2000);
+        var added = watch.NewRuns(Source("A", rows[1..]), computed);
 
-        Assert.Single(added);
-        Assert.Equal(2, added[0].Result.RunNumber);
-        Assert.Single(seen);
+        Assert.Equal(2, Assert.Single(added).RunNumber);
     }
 
     [Fact]
@@ -27,23 +22,25 @@ public class TestResultsLiveMergeTests
     {
         var first = Annotate(Result(1, 1000, 5000));
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var once = TestResultsLiveMerge.TakeNewCompletedRuns(new[] { first }, seen, cutoffEndMs: 0);
-        var again = TestResultsLiveMerge.TakeNewCompletedRuns(new[] { first }, seen, cutoffEndMs: 0);
+        var once = TestResultsLiveMerge.TakeNewCompletedRuns(new[] { first }, seen);
+        var again = TestResultsLiveMerge.TakeNewCompletedRuns(new[] { first }, seen);
 
         Assert.Single(once);
         Assert.Empty(again);
     }
 
     [Fact]
-    public void MaxSampleTimestampMs_is_latest_across_sources()
+    public void WatchStart_keeps_independent_boundaries_for_each_source()
     {
-        var sources = new[]
+        var first = new[] { Sample(10), Sample(40), Sample(50) };
+        var second = new[] { Sample(70), Sample(80) };
+        var watch = new TestResultsLiveMerge.WatchStart(new[]
         {
-            new SampleSource { Label = "A", Samples = new[] { Sample(10), Sample(40) } },
-            new SampleSource { Label = "B", Samples = new[] { Sample(70) } },
-        };
+            Source("A", first[..2]), Source("B", second)
+        });
 
-        Assert.Equal(70, TestResultsLiveMerge.MaxSampleTimestampMs(sources));
+        Assert.Single(watch.NewRuns(Source("A", first), new[] { Result(1, 40, 50, 2) }));
+        Assert.Empty(watch.NewRuns(Source("B", second), new[] { Result(1, 70, 80, 1) }));
     }
 
     [Fact]
@@ -58,13 +55,17 @@ public class TestResultsLiveMergeTests
     private static VehicleSample Sample(long timestampMs) =>
         new() { Timestamp = timestampMs, SpeedKph = 0 };
 
-    private static TestRunResult Result(int run, long startMs, long endMs) =>
+    private static SampleSource Source(string label, IReadOnlyList<VehicleSample> rows) =>
+        new() { Label = label, Samples = rows };
+
+    private static TestRunResult Result(int run, long startMs, long endMs, int endSampleIndex = 1) =>
         new()
         {
             RunNumber = run,
             SourceFile = "live",
             StartTimestampMs = startMs,
             EndTimestampMs = endMs,
+            EndSampleIndex = endSampleIndex,
             DurationSeconds = (endMs - startMs) / 1000.0,
             Pass = true
         };

@@ -30,21 +30,26 @@ public class ThresholdContinuityTests
     {
         var rows = new[] { S(0, 9), S(1000, 15), S(11_000, 15) };
         var result = Assert.Single(SpeedToSpeedEngine.Compute(rows, TestDefinition.CustomSpeed(10, 20)));
-        var annotated = new[] { new AnnotatedTestRun { Samples = rows, Result = result.WithRunNumber(5) } };
+        var watch = new TestResultsLiveMerge.WatchStart(new[] { Source(rows[..2]) });
+        var fresh = Assert.Single(watch.NewRuns(Source(rows), new[] { result }));
+        var annotated = new[] { new AnnotatedTestRun { Samples = rows, Result = fresh.WithRunNumber(5) } };
         var seen = new HashSet<string>();
-        Assert.Single(TestResultsLiveMerge.TakeNewCompletedRuns(annotated, seen, cutoffEndMs: 1000));
-        Assert.Empty(TestResultsLiveMerge.TakeNewCompletedRuns(annotated, seen, cutoffEndMs: 1000));
+        Assert.Single(TestResultsLiveMerge.TakeNewCompletedRuns(annotated, seen));
+        Assert.Empty(TestResultsLiveMerge.TakeNewCompletedRuns(annotated, seen));
     }
 
-    [Fact]
-    public void LiveOutOfOrderSampleAfterCutoffDoesNotSuppressInterruption()
+    [Theory]
+    [InlineData(500)]
+    [InlineData(1_000)]
+    public void LiveNonIncreasingSampleAfterCutoffDoesNotSuppressInterruption(long interruptionMs)
     {
-        var rows = new[] { S(0, 9), S(2000, 15), S(500, 16) };
+        var rows = new[] { S(0, 9), S(1_000, 15), S(interruptionMs, 16) };
         var result = Assert.Single(SpeedToSpeedEngine.Compute(rows, TestDefinition.CustomSpeed(10, 20)));
-        Assert.Equal(500, result.InterruptedAtTimestampMs);
-        var annotated = new[] { new AnnotatedTestRun { Samples = rows, Result = result } };
-        Assert.Single(TestResultsLiveMerge.TakeNewCompletedRuns(
-            annotated, new HashSet<string>(), cutoffEndMs: 1000));
+        Assert.Equal(interruptionMs, result.InterruptedAtTimestampMs);
+        var watch = new TestResultsLiveMerge.WatchStart(new[] { Source(rows[..2]) });
+        Assert.Same(result, Assert.Single(watch.NewRuns(Source(rows), new[] { result })));
+        var reset = new TestResultsLiveMerge.WatchStart(new[] { Source(rows) });
+        Assert.Empty(reset.NewRuns(Source(rows), new[] { result }));
     }
 
     [Fact]
@@ -130,6 +135,60 @@ public class ThresholdContinuityTests
         Assert.Equal(20, result.DistanceMeters, 6);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NegativeGroundSpeedCannotStartOrCompleteBraking(bool velocityInChannels)
+    {
+        var definition = TestDefinition.Decel(80, 0);
+        var bad = velocityInChannels
+            ? new VehicleSample
+            {
+                Timestamp = 2_000,
+                Channels = new Dictionary<string, double> { [ChannelIds.Velocity] = -1 }
+            }
+            : S(2_000, -1);
+
+        Assert.Empty(SpeedToSpeedEngine.Compute(new[] { S(0, 90), bad }, definition));
+        var interrupted = Assert.Single(SpeedToSpeedEngine.Compute(
+            new[] { S(0, 90), S(1_000, 60), bad }, definition));
+        Assert.False(interrupted.Pass);
+        Assert.Equal(2_000, interrupted.InterruptedAtTimestampMs);
+        Assert.Contains("trigger", interrupted.FailReason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(null, 2)]
+    [InlineData(0.5, 1)]
+    public void NonnegativeCustomChannelUsesReachableDefaultAndHonorsExplicitHysteresis(
+        double? hysteresis, int expectedRuns)
+    {
+        VehicleSample Pressure(int time, double value) => new()
+        {
+            Timestamp = time,
+            SpeedKph = 36,
+            Channels = new Dictionary<string, double> { ["pressure"] = value }
+        };
+        var rows = new[] { Pressure(0, 0), Pressure(1_000, 3), Pressure(2_000, 0), Pressure(3_000, 3) };
+        var definition = TestDefinition.CustomSpeed(0, 2, "pressure", "bar");
+        if (hysteresis is double explicitHysteresis)
+        {
+            definition = new TestDefinition
+            {
+                Type = definition.Type,
+                Start = definition.Start,
+                End = definition.End,
+                Hysteresis = explicitHysteresis
+            };
+        }
+
+        var results = SpeedToSpeedEngine.Compute(rows, definition);
+
+        Assert.Equal(expectedRuns, results.Count);
+        Assert.All(results, result => Assert.True(result.Pass));
+        Assert.Equal(expectedRuns == 1 ? 0 : 2_000, results[^1].StartTimestampMs);
+    }
+
     [Fact]
     public void MissingOptionalTriggerIsNotTreatedAsMeasuredZero()
     {
@@ -190,14 +249,15 @@ public class ThresholdContinuityTests
         {
             File.WriteAllText(path, "[column names]\ntime Longacc\n[data]\n" +
                 "000000.000 0\n000001.000 0.1\n000002.000 0.3\n");
-            var rows = new VboReader(path).ReadAll();
+            var rows = VboTrackCutter.Load(path).Session.WorkingSamples;
             var definition = TestDefinition.CustomSpeed(0, 2, ChannelIds.Longacc);
             var result = Assert.Single(SpeedToSpeedEngine.Compute(rows, definition));
             Assert.True(result.Pass); // Trigger and time are valid; speed and distance are not measured.
             Assert.True(double.IsNaN(result.DistanceMeters));
             Assert.True(double.IsNaN(result.StartSpeedKph));
             Assert.Equal("Unavailable", result.DistanceMethod);
-            Assert.DoesNotContain("NaN", TestResultsCsvExporter.BuildCsv(new[] { result }, definition));
+            var csv = TestResultsCsvExporter.BuildCsv(new[] { result }, definition);
+            Assert.Empty(csv.Split('\n')[1].Split(',')[8]);
         }
         finally
         {
@@ -221,6 +281,45 @@ public class ThresholdContinuityTests
         Assert.Equal("DistanceTraveled", result.DistanceMethod);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EnrichedDistanceRequiresEveryGpsInterval(bool missingLastPosition)
+    {
+        VehicleSample Row(int time, double acceleration, double latitude, double longitude) => new()
+        {
+            Timestamp = time,
+            SpeedKph = double.NaN,
+            LongitudinalAcceleration = acceleration,
+            Latitude = latitude,
+            Longitude = longitude
+        };
+        var rows = SampleEnricher.EnrichAll(new[]
+        {
+            Row(0, -1, 45, 120),
+            Row(1_000, 0, 45.0001, 120),
+            missingLastPosition ? Row(2_000, 2, 0, 0) : Row(2_000, 2, 45.0001, 120)
+        });
+
+        var result = Assert.Single(SpeedToSpeedEngine.Compute(rows,
+            TestDefinition.CustomSpeed(-1, 1, ChannelIds.Longacc)));
+
+        Assert.True(result.Pass);
+        if (missingLastPosition)
+        {
+            Assert.True(double.IsNaN(result.DistanceMeters));
+            Assert.Equal("Unavailable", result.DistanceMethod);
+        }
+        else
+        {
+            Assert.InRange(result.DistanceMeters, 11, 12);
+            Assert.Equal("DistanceTraveled", result.DistanceMethod);
+        }
+    }
+
     private static VehicleSample S(long t, double velocity, double acceleration = 0) =>
         new() { Timestamp = t, SpeedKph = velocity, LongitudinalAcceleration = acceleration };
+
+    private static SampleSource Source(IReadOnlyList<VehicleSample> rows) =>
+        new() { Label = "Live", Samples = rows };
 }

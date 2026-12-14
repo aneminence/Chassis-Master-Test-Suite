@@ -189,7 +189,7 @@ public sealed class VehicleHeadingResolver
         return true;
     }
 
-    private static bool ValidGps(VehicleSample sample) =>
+    internal static bool ValidGps(VehicleSample sample) =>
         double.IsFinite(sample.Latitude) && double.IsFinite(sample.Longitude)
         && Math.Abs(sample.Latitude) <= 90 && Math.Abs(sample.Longitude) <= 180
         && (Math.Abs(sample.Latitude) >= 1e-5 || Math.Abs(sample.Longitude) >= 1e-5);

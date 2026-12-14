@@ -7,6 +7,8 @@ using Chassis_Master_Test_Suite.Core;
 /// </summary>
 public sealed class TestDefinition
 {
+    private readonly double? _hysteresis;
+
     public TestType Type { get; init; }
 
     public ThresholdCondition Start { get; init; } = null!;
@@ -23,8 +25,14 @@ public sealed class TestDefinition
 
     /// <summary>
     /// 穿越迟滞（通道单位，速度为 km/h）。用于跑完后重新布防，避免抖动重复切段。
+    /// 速度默认使用 0.5 km/h，其他通道默认在起点阈值重新布防。
     /// </summary>
-    public double Hysteresis { get; init; } = 0.5;
+    public double Hysteresis
+    {
+        get => _hysteresis ?? (string.Equals(Start?.ChannelId ?? ChannelIds.Velocity,
+            ChannelIds.Velocity, StringComparison.OrdinalIgnoreCase) ? 0.5 : 0);
+        init => _hysteresis = value;
+    }
 
     public static TestDefinition Accel(double startKph = 0, double endKph = 100) =>
         new()
