@@ -5,6 +5,17 @@ namespace Chassis_Master_Test_Suite.Core;
 /// </summary>
 public static class SampleEnricher
 {
+    // Receiver-origin tag and additive VBO column, not a wire-protocol field.
+    internal const string RemoteDistanceColumn = "CMTS_remote_distance";
+    internal const double RemoteDistanceContinuous = 1;
+    internal const double RemoteDistanceNewSegment = 2;
+    internal const double RemoteDistanceInvalidObservation = 3;
+
+    internal static double RemoteDistanceMode(VehicleSample sample) =>
+        sample.Channels.TryGetValue(RemoteDistanceColumn, out var mode)
+            && mode is RemoteDistanceContinuous or RemoteDistanceNewSegment or RemoteDistanceInvalidObservation
+            ? mode : 0;
+
     private const double EarthRadiusMeters = 6_371_000.0;
 
     /// <summary>
@@ -23,14 +34,8 @@ public static class SampleEnricher
 
         foreach (var sample in samples)
         {
-            if (prev is not null)
-            {
-                distanceM += StepDistanceMeters(prev, sample);
-            }
-
-            var elapsedS = Math.Max(0, (sample.Timestamp - originTs) / 1000.0);
-            result.Add(WithSynthetic(sample, elapsedS, distanceM));
-            prev = sample;
+            prev = EnrichLive(sample, originTs, ref distanceM, prev);
+            result.Add(prev);
         }
 
         return result;
@@ -54,13 +59,27 @@ public static class SampleEnricher
             0,
             (sample.Timestamp - sessionOriginTimestampMs) / 1000.0);
 
-        return WithSynthetic(sample, elapsedS, cumulativeDistanceM);
+        long? highWater = null;
+        var mode = RemoteDistanceMode(sample);
+        if (mode != 0)
+        {
+            highWater = sample.Timestamp;
+            if (mode != RemoteDistanceNewSegment && previous is not null &&
+                RemoteDistanceMode(previous) != 0 &&
+                SameRemoteDistanceSegment(previous, sample))
+                highWater = Math.Max(sample.Timestamp, previous.RemoteDistanceHighWaterTimestamp ?? previous.Timestamp);
+        }
+
+        return WithSynthetic(sample, elapsedS, cumulativeDistanceM, highWater);
     }
 
     public static VehicleSample WithSynthetic(
         VehicleSample sample,
         double elapsedSeconds,
-        double distanceMeters)
+        double distanceMeters) => WithSynthetic(sample, elapsedSeconds, distanceMeters, null);
+
+    private static VehicleSample WithSynthetic(
+        VehicleSample sample, double elapsedSeconds, double distanceMeters, long? remoteHighWater)
     {
         var channels = new Dictionary<string, double>(
             sample.Channels.Count + 2,
@@ -73,6 +92,8 @@ public static class SampleEnricher
         return new VehicleSample
         {
             Timestamp = sample.Timestamp,
+            RemoteDistanceHighWaterTimestamp = remoteHighWater,
+            RemoteDistanceSegment = sample.RemoteDistanceSegment,
             Sequence = sample.Sequence,
             SpeedKph = sample.SpeedKph,
             LongitudinalAcceleration = sample.LongitudinalAcceleration,
@@ -98,6 +119,26 @@ public static class SampleEnricher
         VehicleSample previous,
         VehicleSample sample)
     {
+        var previousRemote = RemoteDistanceMode(previous);
+        var currentRemote = RemoteDistanceMode(sample);
+        if (previousRemote != 0 || currentRemote != 0)
+        {
+            // A remote envelope is paced by the IMU, not by new positions.
+            // Use one integrator for the whole run, never a position-delta fallback.
+            if (previousRemote == 0 || currentRemote != RemoteDistanceContinuous ||
+                previousRemote == RemoteDistanceInvalidObservation ||
+                (previous.RemoteDistanceHighWaterTimestamp is long highWater && previous.Timestamp < highWater) ||
+                !SameRemoteDistanceSegment(previous, sample))
+                return 0;
+
+            var interval = (sample.Timestamp - previous.Timestamp) / 1000.0;
+            if (interval <= 0 || interval > 5 ||
+                !TryRemoteSpeed(previous, out var v0) || !TryRemoteSpeed(sample, out var v1))
+                return 0;
+
+            return (v0 + v1) * 0.5 / 3.6 * interval;
+        }
+
         var hav = HaversineMeters(
             previous.Latitude,
             previous.Longitude,
@@ -117,6 +158,17 @@ public static class SampleEnricher
 
         return speedKph / 3.6 * dtS;
     }
+    private static bool SameRemoteDistanceSegment(VehicleSample previous, VehicleSample sample) =>
+        previous.RemoteDistanceSegment == sample.RemoteDistanceSegment &&
+        string.Equals(previous.VehicleId, sample.VehicleId, StringComparison.Ordinal);
+
+    private static bool TryRemoteSpeed(VehicleSample sample, out double kph)
+    {
+        kph = sample.SpeedKph;
+        return kph >= 0 && kph <= 400 &&
+            !sample.Channels.ContainsKey(VehicleHeadingResolver.MissingSpeedKey);
+    }
+
     public static double HaversineMeters(
         double lat1Deg,
         double lon1Deg,

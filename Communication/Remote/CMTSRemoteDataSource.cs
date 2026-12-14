@@ -22,6 +22,9 @@ public sealed class CMTSRemoteDataSource : IDataSource
     private long _lost;
     private long _outOfOrder;
     private long? _lastSeq;
+    private static long _distanceSegmentSequence;
+    private long _distanceSegment;
+    private bool _startsNewDistanceSegment;
 
     private DataSourceState _state = DataSourceState.Disconnected;
     private int _started;
@@ -351,6 +354,7 @@ public sealed class CMTSRemoteDataSource : IDataSource
                 _deviceId);
             await SendTextAsync(subJson, ct).ConfigureAwait(false);
 
+            BeginDistanceSegment();
             await ReceiveLoopAsync(ct).ConfigureAwait(false);
         }
         finally
@@ -463,12 +467,19 @@ public sealed class CMTSRemoteDataSource : IDataSource
         var info = CMTSRemoteParser.ParseStreamReset(env.Payload);
         // nextSeq is informational (Android continues process-level seq); do not rewind _lastSeq.
         _ = info;
+        BeginDistanceSegment();
         LiveCurveResetRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void BeginDistanceSegment()
+    {
+        _distanceSegment = Interlocked.Increment(ref _distanceSegmentSequence);
+        _startsNewDistanceSegment = true;
     }
 
     private void HandleSample(CMTSRemoteParser.Envelope env)
     {
-        var mapped = CMTSRemoteParser.TryMapSample(env, _deviceId);
+        var mapped = CMTSRemoteParser.TryMapSample(env, _deviceId, _startsNewDistanceSegment, _distanceSegment);
         if (mapped.Sample is null)
             return;
 
@@ -494,7 +505,13 @@ public sealed class CMTSRemoteDataSource : IDataSource
 
         RegisterSeenChannels(mapped.Sample.Channels.Keys);
 
-        _dataBus.TryPublish(mapped.Sample);
+        var distanceMode = SampleEnricher.RemoteDistanceMode(mapped.Sample);
+        // Carry an observed invalid span into the next valid generation even
+        // when every invalid frame is evicted from the consumer queue.
+        if (distanceMode == SampleEnricher.RemoteDistanceInvalidObservation && !_startsNewDistanceSegment)
+            BeginDistanceSegment();
+        if (_dataBus.TryPublish(mapped.Sample) && distanceMode == SampleEnricher.RemoteDistanceNewSegment)
+            _startsNewDistanceSegment = false;
     }
 
     private void HandleDeviceStatus(CMTSRemoteParser.Envelope env)
