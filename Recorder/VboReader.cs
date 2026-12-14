@@ -304,6 +304,11 @@ public sealed class VboReader
             }
         }
 
+        // Space-delimited rows cannot identify which cell was omitted. Keep the
+        // legacy row for viewing, but a shifted neighbour cannot certify a gate.
+        if (tokens.Length != Columns.Count)
+            channels[ChannelEvidence.AmbiguousRow] = 1;
+
         var rawLat = Raw("lat");
         var rawLong = Raw("long");
         // iCell/GSpot exports exist in at least two layouts. Newer files can use

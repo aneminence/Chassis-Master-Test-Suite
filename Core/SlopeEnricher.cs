@@ -4,11 +4,7 @@ namespace Chassis_Master_Test_Suite.Core;
 /// After <see cref="SampleEnricher"/> has written <see cref="ChannelIds.DistanceTraveled"/>,
 /// compute a distance-windowed grade channel <see cref="ChannelIds.SlopePct"/> (%).
 /// grade% = 100 * Δh / Δs over ~<see cref="DefaultWindowMeters"/> of horizontal distance.
-/// <para>
-/// Note: <c>KmlTrackImporter.ToVehicleSamples</c> currently coerces missing altitude to 0.0
-/// (not null). This enricher therefore cannot distinguish "missing alt" from true sea-level;
-/// it still computes. Callers that need skip-on-missing should preserve null upstream later.
-/// </para>
+/// Imported display placeholders are not grade evidence at either end of the window.
 /// </summary>
 public static class SlopeEnricher
 {
@@ -51,6 +47,7 @@ public static class SlopeEnricher
                 i,
                 windowMeters,
                 out var grade,
+                out var from,
                 i < monotonicPrefixLength);
 
             if (computed)
@@ -60,7 +57,12 @@ public static class SlopeEnricher
             else
                 grade = double.NaN;
 
-            result.Add(WithSlope(samples[i], grade));
+            // Keep held/legacy display values, but only a measured pair may qualify.
+            var measured = computed && from >= 0 &&
+                ChannelEvidence.TryRead(samples[i].Channels, ChannelIds.Height, out _) &&
+                ChannelEvidence.TryRead(samples[from].Channels, ChannelIds.Height, out _) &&
+                samples[i].VehicleId == samples[from].VehicleId;
+            result.Add(WithSlope(samples[i], grade, measured));
         }
 
         return result;
@@ -75,8 +77,14 @@ public static class SlopeEnricher
         int index,
         double windowMeters,
         out double gradePct,
-        bool distanceIsMonotonic = false)
+        bool distanceIsMonotonic = false) =>
+        TryComputeGrade(distances, heights, index, windowMeters, out gradePct, out _, distanceIsMonotonic);
+
+    private static bool TryComputeGrade(
+        IReadOnlyList<double> distances, IReadOnlyList<double> heights,
+        int index, double windowMeters, out double gradePct, out int from, bool distanceIsMonotonic)
     {
+        from = -1;
         gradePct = double.NaN;
         if (index <= 0 || index >= distances.Count)
             return false;
@@ -136,6 +144,7 @@ public static class SlopeEnricher
         if (deltaS < MinDeltaMeters)
             return false;
 
+        from = j;
         gradePct = 100.0 * (hI - heights[j]) / deltaS;
         return true;
     }
@@ -147,7 +156,7 @@ public static class SlopeEnricher
         return sample.GetChannel(ChannelIds.DistanceTraveled);
     }
 
-    private static VehicleSample WithSlope(VehicleSample sample, double slopePct)
+    private static VehicleSample WithSlope(VehicleSample sample, double slopePct, bool measured)
     {
         var channels = new Dictionary<string, double>(
             sample.Channels,
@@ -156,10 +165,15 @@ public static class SlopeEnricher
             [ChannelIds.SlopePct] = slopePct
         };
 
+        if (!measured)
+            channels[ChannelIds.MissingSourceValuePrefix + ChannelIds.SlopePct] = 1;
+
         return new VehicleSample
         {
             Timestamp = sample.Timestamp,
             Sequence = sample.Sequence,
+            VehicleId = sample.VehicleId,
+            VehicleLabel = sample.VehicleLabel,
             SpeedKph = sample.SpeedKph,
             LongitudinalAcceleration = sample.LongitudinalAcceleration,
             LateralAcceleration = sample.LateralAcceleration,

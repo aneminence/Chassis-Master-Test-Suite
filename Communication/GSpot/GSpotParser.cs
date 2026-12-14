@@ -115,30 +115,15 @@ public static class GSpotParser
             return false;
         }
 
-        TryGetDouble(bodyArray, index, "speed", out var speed);
-        TryGetDouble(bodyArray, index, "Speed", out var speedAlt);
-        if (speed == 0 && speedAlt != 0)
-            speed = speedAlt;
-
-        TryGetDouble(bodyArray, index, "latitude", out var latitude);
-        TryGetDouble(bodyArray, index, "Latitude", out var latAlt);
-        if (latitude == 0 && latAlt != 0)
-            latitude = latAlt;
-
-        TryGetDouble(bodyArray, index, "longitude", out var longitude);
-        TryGetDouble(bodyArray, index, "Longitude", out var lonAlt);
-        if (longitude == 0 && lonAlt != 0)
-            longitude = lonAlt;
-
-        TryGetDouble(bodyArray, index, "altitude", out var altitude);
-        TryGetDouble(bodyArray, index, "Altitude", out var altAlt);
-        if (altitude == 0 && altAlt != 0)
-            altitude = altAlt;
-
-        TryGetDouble(bodyArray, index, "heading", out var heading);
-        TryGetDouble(bodyArray, index, "Heading", out var hdgAlt);
-        if (heading == 0 && hdgAlt != 0)
-            heading = hdgAlt;
+        // Property index is case-insensitive. Retain missing/invalid cells through
+        // recording (NaN), rather than manufacturing zero-valued measurements.
+        double Read(string id) => TryGetDouble(bodyArray, index, id, out var value)
+            ? value : double.NaN;
+        var speed = Read("speed");
+        var latitude = Read("latitude");
+        var longitude = Read("longitude");
+        var altitude = Read("altitude");
+        var heading = Read("heading");
 
         // ---------------------------------------------------------------
         // TODO(calibration): acc / gyro 轴向与单位未由供应商确认。
@@ -146,10 +131,10 @@ public static class GSpotParser
         //   acc[0] → LongitudinalAcceleration (假定 m/s²)
         //   acc[1] → LateralAcceleration
         //   acc[2] → VerticalAcceleration
-        //   gyro[2] → YawRate (假定 deg/s)；若 gyro 为空则尝试 exts 前 3 元
+        //   gyro[2] → YawRate (假定 deg/s)；未确认语义的 exts 不能代替 gyro。
         // 样例中 gyro 曾为空而 exts 含类陀螺三元组；长度也不稳定。
         // ---------------------------------------------------------------
-        double ax = 0, ay = 0, az = 0;
+        double ax = double.NaN, ay = double.NaN, az = double.NaN;
         if (TryGetDoubleArray(bodyArray, index, "acc", out var acc) ||
             TryGetDoubleArray(bodyArray, index, "Acc", out acc))
         {
@@ -158,7 +143,7 @@ public static class GSpotParser
             if (acc.Length > 2) az = acc[2];
         }
 
-        double yawRate = 0;
+        double yawRate = double.NaN;
         if (TryGetDoubleArray(bodyArray, index, "gyro", out var gyro) ||
             TryGetDoubleArray(bodyArray, index, "Gyro", out gyro))
         {
@@ -166,12 +151,6 @@ public static class GSpotParser
                 yawRate = gyro[2];
             else if (gyro.Length == 1)
                 yawRate = gyro[0];
-        }
-        else if (TryGetDoubleArray(bodyArray, index, "exts", out var exts) &&
-                 exts.Length >= 3)
-        {
-            // TODO(calibration): exts 语义不明，仅作 gyro 缺失时的临时回退。
-            yawRate = exts[2];
         }
 
         // TODO(calibration): speed 单位假定为 km/h（与旧客户端展示一致），待确认。
@@ -337,7 +316,7 @@ public static class GSpotParser
             }
             else
             {
-                list.Add(0);
+                list.Add(double.NaN);
             }
         }
 

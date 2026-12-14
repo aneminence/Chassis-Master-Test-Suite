@@ -84,9 +84,10 @@ public sealed class TestResultsSettingsDto
     /// <summary>Accel | Decel | Custom | Gate | LapTime</summary>
     public string Type { get; set; } = "Accel";
 
-    public string StartThreshold { get; set; } = "0";
-
-    public string EndThreshold { get; set; } = "100";
+    // Legacy acceleration defaults must not introduce entry filters on a Gate session.
+    private bool IsGate => string.Equals(Type, "Gate", StringComparison.OrdinalIgnoreCase);
+    public string StartThreshold { get => field ?? (IsGate ? "" : "0"); set; }
+    public string EndThreshold { get => field ?? (IsGate ? "" : "100"); set; }
 
     public string? ChannelId { get; set; }
 
@@ -126,11 +127,11 @@ public sealed class PlotSettingsDto
 }
 public sealed class PassConditionSettingsDto
 {
-    public string ChannelId { get; set; } = "velocity";
+    public string ChannelId { get; set; } = "";
 
-    public string MinText { get; set; } = "78";
+    public string MinText { get; set; } = "";
 
-    public string MaxText { get; set; } = "83";
+    public string MaxText { get; set; } = "";
 
     public Guid? AtGateId { get; set; }
 }

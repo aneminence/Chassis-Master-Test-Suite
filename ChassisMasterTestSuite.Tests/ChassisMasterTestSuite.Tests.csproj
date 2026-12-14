@@ -27,6 +27,7 @@
        Keep in sync with main tree; do not edit copies. -->
   <ItemGroup>
     <Compile Include="..\Core\ChannelIds.cs" Link="Linked\Core\ChannelIds.cs" />
+    <Compile Include="..\Core\ChannelEvidence.cs" Link="Linked\Core\ChannelEvidence.cs" />
     <Compile Include="..\Core\ChannelInfo.cs" Link="Linked\Core\ChannelInfo.cs" />
     <Compile Include="..\Core\ChannelRegistry.cs" Link="Linked\Core\ChannelRegistry.cs" />
     <Compile Include="..\Core\RecordingGap.cs" Link="Linked\Core\RecordingGap.cs" />
