@@ -23,13 +23,10 @@ public static class SampleEnricher
 
         foreach (var sample in samples)
         {
-            if (prev is not null)
-            {
-                distanceM += StepDistanceMeters(prev, sample);
-            }
-
+            var stepDistance = prev is null ? 0 : MeasureStepDistance(prev, sample);
+            distanceM += stepDistance ?? 0;
             var elapsedS = Math.Max(0, (sample.Timestamp - originTs) / 1000.0);
-            result.Add(WithSynthetic(sample, elapsedS, distanceM));
+            result.Add(WithSynthetic(sample, elapsedS, distanceM, stepDistance.HasValue));
             prev = sample;
         }
 
@@ -45,30 +42,38 @@ public static class SampleEnricher
         ref double cumulativeDistanceM,
         VehicleSample? previous)
     {
-        if (previous is not null)
-        {
-            cumulativeDistanceM += StepDistanceMeters(previous, sample);
-        }
-
+        var stepDistance = previous is null ? 0 : MeasureStepDistance(previous, sample);
+        cumulativeDistanceM += stepDistance ?? 0;
         var elapsedS = Math.Max(
             0,
             (sample.Timestamp - sessionOriginTimestampMs) / 1000.0);
 
-        return WithSynthetic(sample, elapsedS, cumulativeDistanceM);
+        return WithSynthetic(sample, elapsedS, cumulativeDistanceM, stepDistance.HasValue);
     }
 
     public static VehicleSample WithSynthetic(
         VehicleSample sample,
         double elapsedSeconds,
-        double distanceMeters)
+        double distanceMeters) =>
+        WithSynthetic(sample, elapsedSeconds, distanceMeters, hasStepDistance: true);
+
+    private static VehicleSample WithSynthetic(
+        VehicleSample sample,
+        double elapsedSeconds,
+        double distanceMeters,
+        bool hasStepDistance)
     {
         var channels = new Dictionary<string, double>(
-            sample.Channels.Count + 2,
+            sample.Channels.Count + (hasStepDistance ? 2 : 3),
             StringComparer.OrdinalIgnoreCase);
         foreach (var pair in sample.Channels)
             channels.Add(pair.Key, pair.Value);
         channels[ChannelIds.ElapsedTest] = elapsedSeconds;
         channels[ChannelIds.DistanceTraveled] = distanceMeters;
+        if (hasStepDistance)
+            channels.Remove(ChannelIds.MissingDistanceStepKey);
+        else
+            channels[ChannelIds.MissingDistanceStepKey] = 1;
 
         return new VehicleSample
         {
@@ -96,27 +101,35 @@ public static class SampleEnricher
     /// </summary>
     public static double StepDistanceMeters(
         VehicleSample previous,
-        VehicleSample sample)
-    {
-        var hav = HaversineMeters(
-            previous.Latitude,
-            previous.Longitude,
-            sample.Latitude,
-            sample.Longitude);
+        VehicleSample sample) => MeasureStepDistance(previous, sample) ?? 0;
 
-        if (hav > 0)
-            return hav;
+    private static double? MeasureStepDistance(VehicleSample previous, VehicleSample sample)
+    {
+        var hasGps = HasPosition(previous) && HasPosition(sample);
+        if (hasGps)
+        {
+            var hav = HaversineMeters(previous.Latitude, previous.Longitude, sample.Latitude, sample.Longitude);
+            if (hav > 0)
+                return hav;
+        }
 
         var dtS = (sample.Timestamp - previous.Timestamp) / 1000.0;
-        if (dtS <= 0 || dtS > 5.0)
-            return 0;
+        var speedKph = previous.GetChannel(ChannelIds.Velocity);
+        if (dtS is > 0 and <= 5 && speedKph is >= 0 and <= 400
+            && !previous.Channels.ContainsKey(VehicleHeadingResolver.MissingSpeedKey))
+            return speedKph / 3.6 * dtS;
 
-        var speedKph = previous.SpeedKph;
-        if (double.IsNaN(speedKph) || speedKph < 0 || speedKph > 400)
-            return 0;
-
-        return speedKph / 3.6 * dtS;
+        // Coincident valid fixes can measure zero. Rejected jumps and missing fixes cannot.
+        return hasGps && previous.Latitude == sample.Latitude && previous.Longitude == sample.Longitude
+            ? 0
+            : null;
     }
+
+    private static bool HasPosition(VehicleSample sample) =>
+        VehicleHeadingResolver.ValidGps(sample)
+        && !sample.Channels.ContainsKey(ChannelIds.MissingSourceValuePrefix + ChannelIds.Latitude)
+        && !sample.Channels.ContainsKey(ChannelIds.MissingSourceValuePrefix + ChannelIds.Longitude);
+
     public static double HaversineMeters(
         double lat1Deg,
         double lon1Deg,
