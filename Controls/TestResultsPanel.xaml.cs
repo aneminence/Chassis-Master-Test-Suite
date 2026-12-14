@@ -41,7 +41,7 @@ public partial class TestResultsPanel : UserControl
     private TestDefinition? _lastDefinition;
 
     private readonly HashSet<string> _seenLiveRunKeys = new(StringComparer.Ordinal);
-    private long _liveCutoffEndMs;
+    private TestResultsLiveMerge.WatchStart? _liveWatch;
     private readonly Dictionary<string, LiveRunScan> _liveScans = new();
     private static readonly System.Text.Json.JsonSerializerOptions _conditionJsonOptions = new()
     {
@@ -49,7 +49,6 @@ public partial class TestResultsPanel : UserControl
     };
     private string? _liveScanConditions;
     private MathsSampleCache _mathsCache = new(MathsChannelStore.Instance.Definitions);
-    private bool _liveCutoffInitialized;
     private DateTime _lastLivePollUtc;
 
     private readonly ObservableCollection<PassConditionRowVm> _passConditions = new();
@@ -517,11 +516,9 @@ public partial class TestResultsPanel : UserControl
         if (sources.Count == 0)
             return;
 
-        var latestTs = TestResultsLiveMerge.MaxSampleTimestampMs(sources);
-        if (!_liveCutoffInitialized)
+        if (_liveWatch is null)
         {
-            _liveCutoffEndMs = latestTs;
-            _liveCutoffInitialized = true;
+            _liveWatch = new TestResultsLiveMerge.WatchStart(sources);
             return;
         }
 
@@ -548,8 +545,7 @@ public partial class TestResultsPanel : UserControl
 
         var newcomers = TestResultsLiveMerge.TakeNewCompletedRuns(
             annotated,
-            _seenLiveRunKeys,
-            _liveCutoffEndMs);
+            _seenLiveRunKeys);
         if (newcomers.Count == 0)
             return;
 
@@ -560,8 +556,7 @@ public partial class TestResultsPanel : UserControl
     {
         ClearResults(resetLiveWatch: false);
         // Include runs completed before the first UI poll of the new segment.
-        _liveCutoffInitialized = true;
-        _liveCutoffEndMs = long.MinValue;
+        _liveWatch = new TestResultsLiveMerge.WatchStart(Array.Empty<SampleSource>());
         _lastLivePollUtc = DateTime.MinValue;
         StatusText.Text = Loc.T("Results.ResetDone");
         StatusText.Foreground = ThemeBrushes.TextSecondary();
@@ -597,24 +592,17 @@ public partial class TestResultsPanel : UserControl
         if (resetLiveWatch)
         {
             var sources = ResolveSources();
-            _liveCutoffEndMs = TestResultsLiveMerge.MaxSampleTimestampMs(sources);
-            _liveCutoffInitialized = sources.Count > 0;
+            _liveWatch = sources.Count > 0 ? new TestResultsLiveMerge.WatchStart(sources) : null;
         }
     }
 
     private void RememberComputedRuns(IReadOnlyList<TestRunResult> flat, IReadOnlyList<SampleSource> sources)
     {
         _seenLiveRunKeys.Clear();
-        long maxEnd = TestResultsLiveMerge.MaxSampleTimestampMs(sources);
         foreach (var result in flat)
-        {
             _seenLiveRunKeys.Add(TestResultsLiveMerge.RunKey(result));
-            if (result.EndTimestampMs > maxEnd)
-                maxEnd = result.EndTimestampMs;
-        }
 
-        _liveCutoffEndMs = maxEnd;
-        _liveCutoffInitialized = true;
+        _liveWatch = new TestResultsLiveMerge.WatchStart(sources);
     }
 
     private void BindResults(
@@ -787,7 +775,8 @@ public partial class TestResultsPanel : UserControl
             {
                 raw = SpeedToSpeedEngine.Compute(samples, definition, scan);
             }
-            foreach (var r in raw)
+            var eligible = incremental && _liveWatch is not null ? _liveWatch.NewRuns(source, raw) : raw;
+            foreach (var r in eligible)
             {
                 var tagged = new TestRunResult
                 {
@@ -797,6 +786,7 @@ public partial class TestResultsPanel : UserControl
                     SourceFileId = source.Id,
                     StartTimestampMs = r.StartTimestampMs,
                     EndTimestampMs = r.EndTimestampMs,
+                    InterruptedAtTimestampMs = r.InterruptedAtTimestampMs,
                     DurationSeconds = r.DurationSeconds,
                     StartSpeedKph = r.StartSpeedKph,
                     EndSpeedKph = r.EndSpeedKph,
@@ -966,7 +956,10 @@ public partial class TestResultsPanel : UserControl
                     return false;
                 }
 
-                definition = TestDefinition.CustomSpeed(start, end, channelId);
+                var channelUnit = MathsChannelStore.Instance.Definitions
+                    .FirstOrDefault(d => string.Equals(d.Id, channelId, StringComparison.OrdinalIgnoreCase))?.Unit
+                    ?? ChannelRegistry.Instance.GetUnit(channelId);
+                definition = TestDefinition.CustomSpeed(start, end, channelId, channelUnit);
                 return true;
 
             case TestType.Gate:
@@ -1746,6 +1739,8 @@ public partial class TestResultsPanel : UserControl
 
         public string PassText { get; init; } = "";
 
+        public string FailReason { get; init; } = "";
+
         /// <summary>Highlighted Pass-condition measured values for the grid.</summary>
         public IReadOnlyList<PassValueChipVm> PassValues { get; init; } =
             Array.Empty<PassValueChipVm>();
@@ -1783,15 +1778,19 @@ public partial class TestResultsPanel : UserControl
                     ? (string.IsNullOrWhiteSpace(r.SourceFile) ? "-" : r.SourceFile)
                     : a.SourceLabel,
                 StartTimeText = FormatBeijing(r.StartTimestampMs, tz),
-                EndTimeText = FormatBeijing(r.EndTimestampMs, tz),
-                DurationText = r.DurationSeconds.ToString("0.00", CultureInfo.InvariantCulture),
-                DeltaVText = r.DeltaSpeedKph.ToString("0.00", CultureInfo.InvariantCulture),
-                DistanceText = r.DistanceMeters.ToString("0.00", CultureInfo.InvariantCulture),
+                EndTimeText = r.InterruptedAtTimestampMs.HasValue ? "—" : FormatBeijing(r.EndTimestampMs, tz),
+                DurationText = FormatMeasurement(r.DurationSeconds),
+                DeltaVText = FormatMeasurement(r.DeltaSpeedKph),
+                DistanceText = FormatMeasurement(r.DistanceMeters),
                 PassText = r.Pass ? "Pass" : "Fail",
+                FailReason = r.FailReason,
                 PassValues = chips,
                 SectorTimes = r.SectorTimes.Select(SectorTimeCellVm.From).ToArray()
             };
         }
+
+        private static string FormatMeasurement(double value) =>
+            double.IsFinite(value) ? value.ToString("0.00", CultureInfo.InvariantCulture) : "—";
 
         private static string FormatBeijing(long unixMs, TimeZoneInfo tz)
         {

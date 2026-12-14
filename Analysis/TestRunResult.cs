@@ -19,6 +19,9 @@ public sealed class TestRunResult
 
     public long EndTimestampMs { get; init; }
 
+    /// <summary>Time of invalidating input; non-null means EndTimestampMs is the last observed sample, not an end crossing.</summary>
+    public long? InterruptedAtTimestampMs { get; init; }
+
     /// <summary>Duration in seconds.</summary>
     public double DurationSeconds { get; init; }
 
@@ -65,6 +68,7 @@ public sealed class TestRunResult
         SourceFileId = SourceFileId,
         StartTimestampMs = StartTimestampMs,
         EndTimestampMs = EndTimestampMs,
+        InterruptedAtTimestampMs = InterruptedAtTimestampMs,
         DurationSeconds = DurationSeconds,
         StartSpeedKph = StartSpeedKph,
         EndSpeedKph = EndSpeedKph,

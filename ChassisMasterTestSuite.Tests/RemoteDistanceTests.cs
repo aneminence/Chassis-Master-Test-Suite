@@ -205,6 +205,46 @@ public class RemoteDistanceTests
     }
 
     [Fact]
+    public async Task Ingress_RecordingStartsDuringRollbackBeforeDisplayConsumesSamples()
+    {
+        var temp = Directory.CreateTempSubdirectory("cmts-ingress-distance-");
+        try
+        {
+            await using var multi = new MultiDeviceRecordingSession(temp.FullName);
+            var file = Path.Combine(temp.FullName, "focused.vbo");
+            await using var single = new RecordingSession(() => new VboRecorder(file));
+            var bus = new DataBus(1, new LiveRecordingRouter(new LiveVehicleRoster(), single, multi).Record);
+            using var source = new CMTSRemoteDataSource(bus, new CMTSRemoteOptions { Host = "localhost" });
+            int seq = 0;
+            void Send(int ms) => source.HandleIncoming(CMTSRemoteParser.BuildEnvelopeJson("stream.sample", "test",
+                new { seq = ++seq, measureTimeMs = Origin + ms, speedKph = 36 }, "a"));
+
+            Send(0);
+            Send(1000);
+            multi.Start([("a", "A")]);
+            single.ApplyState(RecordingState.Recording);
+            Send(500);
+            Send(750);
+            Send(2000);
+            Send(3000);
+            source.HandleIncoming(CMTSRemoteParser.BuildEnvelopeJson("stream.reset", "test",
+                new { reason = "mount_zero" }, "a"));
+            Send(0);
+            Send(1000);
+            await single.StopAsync();
+            var deviceFile = Assert.Single(await multi.StopAsync());
+            foreach (var path in new[] { file, deviceFile })
+            {
+                var rows = SampleEnricher.EnrichAll(new VboReader(path).ReadAll());
+                Assert.Equal(new[] { 0d, 0, 0, 10, 10, 20 }, rows.Select(Distance));
+                Assert.True(rows[2].Channels.ContainsKey(ChannelIds.MissingDistanceStepKey));
+                Assert.False(rows[3].Channels.ContainsKey(ChannelIds.MissingDistanceStepKey));
+            }
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [Fact]
     public void ExplicitNewSegmentAfterShortNetworkResetDoesNotBridge()
     {
         var live = Live([Frame(0, 36, 0), Frame(100, 36, 10),

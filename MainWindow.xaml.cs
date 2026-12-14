@@ -50,7 +50,7 @@ public partial class MainWindow : Window
         public int Bottom;
     }
 
-    private readonly DataBus _dataBus = new();
+    private readonly DataBus _dataBus;
 
     /// <summary>
     /// 当前活动数据源（UDP / GSpot）所有权；Settings 完善前用顶部按钮切换。
@@ -109,7 +109,7 @@ public partial class MainWindow : Window
     private volatile VehicleSample? _latestSample;
 
     /// <summary>true = 线下模式（VBO）；false = 线上模式。</summary>
-    private bool _isOfflineMode;
+    private volatile bool _isOfflineMode;
 
     // Layout panel visibility (saved GridLengths restored when shown again)
     private bool _layoutShowDashboard = true;
@@ -287,6 +287,12 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        var recording = new LiveRecordingRouter(_liveRoster, _recordingSession, _multiDeviceRecording);
+        _dataBus = new DataBus(2000, sample =>
+        {
+            // Preserve the same offline exclusion as AcceptLiveSample.
+            if (!_historyOfflineMode && !_isOfflineMode) recording.Record(sample);
+        });
         _dataSourceSession = new DataSourceSession(_dataBus);
 
         InitializeComponent();
@@ -556,6 +562,9 @@ public partial class MainWindow : Window
         try
         {
             await _recordingSession.ApplyStateAsync(state);
+            if (state == RecordingState.Stopped && _recordingSession.Reports.Any(r => r.Incomplete))
+                MessageBox.Show(this, string.Join("\n", _recordingSession.Reports.Select(r => r.Describe())),
+                    "Recording", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch (Exception error)
         {
@@ -1547,7 +1556,10 @@ public partial class MainWindow : Window
         }
 
         if (_multiDeviceRecording.IsRecording)
-            await _multiDeviceRecording.StopDeviceAsync(id);
+        {
+            try { await _multiDeviceRecording.StopDeviceAsync(id); }
+            catch (Exception error) { ShowLocalFileError(id, error); }
+        }
 
         lock (_liveSegmentGate)
         {
@@ -2043,7 +2055,12 @@ public partial class MainWindow : Window
         if (RemoteDeviceButton is not null)
             RemoteDeviceButton.Content = "Remote…";
         RefreshRemoteRecordButtons();
-        await _dataSourceSession.StopAllAsync();
+        try { await _dataSourceSession.StopAllAsync(); }
+        finally
+        {
+            await FinishRemoteFilesAsync();
+            RefreshRemoteRecordButtons();
+        }
 
         if (_simulatorWindow is not null)
         {
@@ -7534,10 +7551,13 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool _remoteRecordTransition;
+
     private async void RemoteRecordStartButton_Click(
         object sender,
         RoutedEventArgs e)
     {
+        if (_remoteRecordTransition || _multiDeviceRecording.IsClosing) return;
         var remotes = _dataSourceSession.Remotes
             .Where(r => r.State == DataSourceState.Connected)
             .ToList();
@@ -7552,6 +7572,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        _remoteRecordTransition = true;
+        RefreshRemoteRecordButtons();
         try
         {
             var lines = new List<string>();
@@ -7564,7 +7586,7 @@ public partial class MainWindow : Window
                         .Where(id => id is not null)
                         .Select(id => id!.Value));
             }
-            catch (Exception localEx)
+            catch (AggregateException localEx) when (_multiDeviceRecording.IsRecording)
             {
                 lines.Add(Loc.T("Remote.LocalStartFailed", localEx.Message));
                 localPaths = _multiDeviceRecording.CurrentFilePaths;
@@ -7575,6 +7597,11 @@ public partial class MainWindow : Window
                 var name = remote.DeviceLabel ?? remote.DeviceId ?? remote.Endpoint;
                 try
                 {
+                    if (!_multiDeviceRecording.HasOpenDevice(remote.DeviceId ?? remote.Options.ExpectedDeviceId))
+                    {
+                        lines.Add($"{name}: record.start skipped (local file unavailable)");
+                        continue;
+                    }
                     var status = await remote.StartRecordingAsync();
                     lines.Add($"{name}: record.start → {status.State} ok={status.Ok} fileId={status.FileId ?? "-"}");
                 }
@@ -7607,12 +7634,18 @@ public partial class MainWindow : Window
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
+        finally
+        {
+            _remoteRecordTransition = false;
+            RefreshRemoteRecordButtons();
+        }
     }
 
     private async void RemoteRecordStopButton_Click(
         object sender,
         RoutedEventArgs e)
     {
+        if (_remoteRecordTransition) return;
         var remotes = _dataSourceSession.Remotes
             .Where(r => r.State == DataSourceState.Connected)
             .ToList();
@@ -7627,6 +7660,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        _remoteRecordTransition = true;
+        RefreshRemoteRecordButtons();
         try
         {
             var lines = new List<string>();
@@ -7661,12 +7696,14 @@ public partial class MainWindow : Window
                 lines.AddRange(localPaths);
             }
 
+            var reports = _multiDeviceRecording.Reports;
+            lines.AddRange(reports.Select(r => r.Describe()));
             MessageBox.Show(
                 this,
                 string.Join("\n", lines),
                 "CMTS Remote",
                 MessageBoxButton.OK,
-                MessageBoxImage.Information);
+                reports.Any(r => r.Incomplete) ? MessageBoxImage.Warning : MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
@@ -7676,6 +7713,11 @@ public partial class MainWindow : Window
                 "CMTS Remote",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
+        }
+        finally
+        {
+            _remoteRecordTransition = false;
+            RefreshRemoteRecordButtons();
         }
     }
 
@@ -7710,7 +7752,8 @@ public partial class MainWindow : Window
             var identity = TryGetRemoteIdentity(remote);
             if (identity is null)
                 continue;
-            _multiDeviceRecording.EnsureDevice(identity.Value.DeviceId, identity.Value.Label);
+            try { _multiDeviceRecording.EnsureDevice(identity.Value.DeviceId, identity.Value.Label); }
+            catch (Exception error) { ShowLocalFileError(identity.Value.DeviceId, error); }
         }
     }
 
@@ -8154,9 +8197,27 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task FinishRemoteFilesAsync()
+    {
+        if (!_multiDeviceRecording.HasPendingRecording) return;
+        try
+        {
+            await _multiDeviceRecording.StopAsync();
+            var losses = _multiDeviceRecording.Reports.Where(r => r.Incomplete).ToArray();
+            if (losses.Length > 0)
+                MessageBox.Show(this, string.Join("\n", losses.Select(r => r.Describe())),
+                    "CMTS Remote", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        catch (Exception error)
+        {
+            var losses = _multiDeviceRecording.Reports.Where(r => r.Incomplete).Select(r => r.Describe());
+            ShowLocalFileError(string.Join("\n", losses), error);
+        }
+    }
+
     private async Task SwitchDataSourceAsync(IDataSource next)
     {
-        await _multiDeviceRecording.StopAsync();
+        await FinishRemoteFilesAsync();
         await _dataSourceSession.SwitchAsync(next);
         EnterLiveSourceMode();
     }
@@ -8226,28 +8287,39 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(() => ClearLiveCurveBuffersForRemoteZero(deviceId));
     }
 
-    private void OnRemoteStateChangedForLocalRecording(object? sender, DataSourceState state)
+    private async void OnRemoteStateChangedForLocalRecording(object? sender, DataSourceState state)
     {
         if (sender is not CMTSRemoteDataSource remote)
             return;
-
-        Dispatcher.BeginInvoke(() =>
+        var identity = TryGetRemoteIdentity(remote);
+        if (identity is null) return;
+        var id = identity.Value.DeviceId;
+        try
         {
-            if (!_multiDeviceRecording.IsRecording)
-                return;
-
-            var identity = TryGetRemoteIdentity(remote);
-            if (identity is null)
-                return;
-
+            // Establish the boundary immediately on the connection's thread.
+            // A busy dispatcher must not delay closing/reopening until after
+            // the first samples from the next connection arrive.
             if (state == DataSourceState.Connected)
+                await _multiDeviceRecording.EnsureDeviceAsync(id, identity.Value.Label).ConfigureAwait(false);
+            else
             {
-                _multiDeviceRecording.EnsureDevice(identity.Value.DeviceId, identity.Value.Label);
-                return;
+                _recordingSession.MarkInterrupted(id);
+                if (_multiDeviceRecording.IsRecording)
+                    await _multiDeviceRecording.StopDeviceAsync(id, interrupted: true).ConfigureAwait(false);
             }
+        }
+        catch (Exception error)
+        {
+            if (!Dispatcher.HasShutdownStarted)
+                _ = Dispatcher.BeginInvoke(() => ShowLocalFileError(id, error));
+        }
+    }
 
-            _ = _multiDeviceRecording.StopDeviceAsync(identity.Value.DeviceId);
-        });
+    private void ShowLocalFileError(string id, Exception error)
+    {
+        if (!_closingInProgress)
+            MessageBox.Show(this, $"本地录制不完整：{id}\n{error.Message}", "CMTS Remote",
+                MessageBoxButton.OK, MessageBoxImage.Error);
     }
 
     /// <summary>
@@ -8309,9 +8381,9 @@ public partial class MainWindow : Window
     {
         var on = _dataSourceSession.Remotes.Any(r => r.State == DataSourceState.Connected);
         if (RemoteRecordStartButton is not null)
-            RemoteRecordStartButton.IsEnabled = on;
+            RemoteRecordStartButton.IsEnabled = on && !_remoteRecordTransition && !_multiDeviceRecording.IsClosing;
         if (RemoteRecordStopButton is not null)
-            RemoteRecordStopButton.IsEnabled = on;
+            RemoteRecordStopButton.IsEnabled = !_remoteRecordTransition && (on || _multiDeviceRecording.IsRecording);
     }
 
     private void UpdateRemoteButtonContent()
@@ -8552,7 +8624,7 @@ public partial class MainWindow : Window
         EventArgs e)
     {
         if (!_recordingTransition && _recordingSession.State != RecordingState.Stopped
-            && _recordingSession.Completion.IsFaulted)
+            && (_recordingSession.Completion.IsFaulted || _recordingSession.Completion.IsCanceled))
             _ = ApplyRecordingStateAsync(RecordingState.Stopped);
         UpdateNumericDisplay();
 
@@ -8789,22 +8861,13 @@ public partial class MainWindow : Window
         {
             var received = remotes.Sum(r => r.Stats.Received);
             var valid = remotes.Sum(r => r.Stats.Valid);
-            var lost = remotes.Sum(r => r.Stats.Lost);
+            var lost = remotes.Aggregate(0L, (n, r) => RecordingGap.Add(n, r.Stats.Lost));
             var ooo = remotes.Sum(r => r.Stats.OutOfOrder);
             if (ReceivedPacketsText is not null)
                 ReceivedPacketsText.Text = received.ToString();
             if (ValidPacketsText is not null)
                 ValidPacketsText.Text = valid.ToString();
-            if (LostPacketsText is not null)
-            {
-                var multiRecordDrops = _recordingSession.DroppedSamples;
-                var multiBusDrops = _dataBus.DroppedPublishCount;
-                LostPacketsText.Text = multiRecordDrops > 0 ? $"{lost}+R{multiRecordDrops}" : lost.ToString();
-                LostPacketsText.ToolTip = multiRecordDrops > 0
-                    ? $"网络丢包 {lost}；录制队列丢样 {multiRecordDrops}" +
-                      (multiBusDrops > 0 ? $"；总线 TryPublish 失败 {multiBusDrops}" : "")
-                    : (multiBusDrops > 0 ? $"总线 TryPublish 失败 {multiBusDrops}" : null);
-            }
+            UpdateLossDisplay(lost);
             if (OutOfOrderPacketsText is not null)
                 OutOfOrderPacketsText.Text = ooo.ToString();
             UpdateConnectionStatusUi(remotes[0]);
@@ -8820,8 +8883,7 @@ public partial class MainWindow : Window
                 ReceivedPacketsText.Text = "0";
             if (ValidPacketsText is not null)
                 ValidPacketsText.Text = "0";
-            if (LostPacketsText is not null)
-                LostPacketsText.Text = "0";
+            UpdateLossDisplay(0);
             if (OutOfOrderPacketsText is not null)
                 OutOfOrderPacketsText.Text = "0";
             UpdateConnectionStatusUi();
@@ -8836,31 +8898,21 @@ public partial class MainWindow : Window
         ValidPacketsText.Text =
             stats.Valid.ToString();
 
-        var recordDrops = _recordingSession.DroppedSamples;
-        var busDrops = _dataBus.DroppedPublishCount;
-
-        if (recordDrops > 0)
-        {
-            LostPacketsText.Text =
-                $"{stats.Lost}+R{recordDrops}";
-            LostPacketsText.ToolTip =
-                $"网络丢包 {stats.Lost}；录制队列丢样 {recordDrops}" +
-                (busDrops > 0 ? $"；总线 TryPublish 失败 {busDrops}" : "");
-        }
-        else
-        {
-            LostPacketsText.Text =
-                stats.Lost.ToString();
-            LostPacketsText.ToolTip =
-                busDrops > 0
-                    ? $"总线 TryPublish 失败 {busDrops}"
-                    : null;
-        }
+        UpdateLossDisplay(stats.Lost);
 
         OutOfOrderPacketsText.Text =
             stats.OutOfOrder.ToString();
 
         UpdateConnectionStatusUi(source);
+    }
+
+    private void UpdateLossDisplay(long networkLost)
+    {
+        if (LostPacketsText is null) return;
+        var status = RecordingStatus.Format(networkLost, _dataBus, _recordingSession.Reports,
+            _multiDeviceRecording.Reports);
+        LostPacketsText.Text = status.Label;
+        LostPacketsText.ToolTip = status.Detail;
     }
 
     private void UpdateConnectionStatusUi()
@@ -9071,12 +9123,8 @@ public partial class MainWindow : Window
             _sampleHistory.Add(sample);
             _currentCapture.Append(vehicleKey, sample);
 
-            // Right Start/Stop is a single stream and still writes only the focus vehicle.
-            if (isFocus)
-                _recordingSession.TryWriteIfRecording(sample);
-
-            // Left Remote Rec also writes one local VBO per connected device.
-            _multiDeviceRecording.TryWrite(sample);
+            // Both recorders already received the source sample before this
+            // display queue. Never write a second time from the display leg.
         }
     }
 
@@ -9187,12 +9235,19 @@ public partial class MainWindow : Window
         try
         {
             await _recordingUiTask;
-            await _recordingSession.DisposeAsync();
-            await _multiDeviceRecording.DisposeAsync();
+            // Drain both independent queues even if one disk operation fails.
+            await Task.WhenAll(_recordingSession.DisposeAsync().AsTask(),
+                _multiDeviceRecording.DisposeAsync().AsTask());
+            var losses = _recordingSession.Reports.Concat(_multiDeviceRecording.Reports)
+                .Where(r => r.Incomplete).ToArray();
+            if ((path is not null || localPaths.Count > 0) && losses.Length > 0)
+                MessageBox.Show(this, string.Join("\n", losses.Select(r => r.Describe())),
+                    "Recording", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch (Exception error)
         {
-            var shown = path ?? (localPaths.Count > 0 ? string.Join("\n", localPaths) : "");
+            var shown = string.Join("\n", _recordingSession.Reports.Concat(_multiDeviceRecording.Reports)
+                .Where(r => r.Incomplete).Select(r => r.Describe()));
             MessageBox.Show(this, $"录制文件关闭失败：\n{shown}\n\n{error.Message}",
                 "Recording", MessageBoxButton.OK, MessageBoxImage.Error);
         }

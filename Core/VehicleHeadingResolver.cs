@@ -16,8 +16,7 @@ public sealed class VehicleHeadingResolver
     public const string MissingHeadingKey = "cmts_internal_missing_heading";
 
     public static bool IsInternalChannel(string id) =>
-        string.Equals(id, MissingSpeedKey, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(id, MissingHeadingKey, StringComparison.OrdinalIgnoreCase);
+        id.StartsWith(ChannelIds.MissingSourceValuePrefix, StringComparison.OrdinalIgnoreCase);
     private const int MaxHeldRanges = 64;
     private readonly ConditionalWeakTable<IReadOnlyList<VehicleSample>, HeldRanges> _held = new();
 
@@ -190,7 +189,7 @@ public sealed class VehicleHeadingResolver
         return true;
     }
 
-    private static bool ValidGps(VehicleSample sample) =>
+    internal static bool ValidGps(VehicleSample sample) =>
         double.IsFinite(sample.Latitude) && double.IsFinite(sample.Longitude)
         && Math.Abs(sample.Latitude) <= 90 && Math.Abs(sample.Longitude) <= 180
         && (Math.Abs(sample.Latitude) >= 1e-5 || Math.Abs(sample.Longitude) >= 1e-5);

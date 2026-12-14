@@ -1,6 +1,7 @@
 ﻿using System.IO;
 using System.Globalization;
 using System.Text;
+using Chassis_Master_Test_Suite.Core;
 
 namespace Chassis_Master_Test_Suite.Analysis;
 
@@ -11,6 +12,8 @@ public static class TestResultsCsvExporter
 {
     public static string BuildCsv(IReadOnlyList<TestRunResult> runs, TestDefinition? definition = null)
     {
+        var triggerColumns = definition?.Type == TestType.Custom &&
+            (!IsVelocity(definition.Start.ChannelId) || !IsVelocity(definition.End.ChannelId));
         var passHeaders = CollectPassHeaders(runs);
         var sectorHeaders = runs.Select(r => r.SectorTimes.Count).DefaultIfEmpty(0).Max();
         var sb = new StringBuilder();
@@ -23,6 +26,8 @@ public static class TestResultsCsvExporter
         }
         for (var i = 0; i < sectorHeaders; i++)
             sb.Append(',').Append(CsvEscape($"Sector{i + 1}_s"));
+        if (triggerColumns)
+            sb.Append(",StartTriggerChannel,StartTriggerUnit,StartThreshold,EndTriggerChannel,EndTriggerUnit,EndThreshold");
         sb.AppendLine();
 
         foreach (var r in runs)
@@ -30,7 +35,9 @@ public static class TestResultsCsvExporter
             sb.Append(r.RunNumber).Append(',');
             sb.Append(CsvEscape(r.SourceFile)).Append(',');
             sb.Append(r.StartTimestampMs).Append(',');
-            sb.Append(r.EndTimestampMs).Append(',');
+            if (!r.InterruptedAtTimestampMs.HasValue)
+                sb.Append(r.EndTimestampMs);
+            sb.Append(',');
             sb.Append(F(r.DurationSeconds)).Append(',');
             sb.Append(F(r.StartSpeedKph)).Append(',');
             sb.Append(F(r.EndSpeedKph)).Append(',');
@@ -65,6 +72,12 @@ public static class TestResultsCsvExporter
                     sb.Append(F(r.SectorTimes[i].DurationSeconds));
             }
 
+            if (triggerColumns && definition is not null)
+            {
+                var sharedChannel = string.Equals(definition.Start.ChannelId, definition.End.ChannelId, StringComparison.OrdinalIgnoreCase);
+                AppendThreshold(sb, definition.Start, definition.CustomTriggerUnit);
+                AppendThreshold(sb, definition.End, sharedChannel ? definition.CustomTriggerUnit : null);
+            }
             sb.AppendLine();
         }
 
@@ -77,8 +90,10 @@ public static class TestResultsCsvExporter
                 .Append(' ').Append(definition.Start.Direction)
                 .Append(" End=").Append(definition.End.ChannelId)
                 .Append('@').Append(F(definition.End.Threshold))
-                .Append(' ').Append(definition.End.Direction)
-                .AppendLine();
+                .Append(' ').Append(definition.End.Direction);
+            if (triggerColumns && definition.CustomTriggerUnit is { Length: > 0 } unit)
+                sb.Append(" TriggerUnit=").Append(CsvEscape(unit));
+            sb.AppendLine();
         }
 
         return sb.ToString();
@@ -107,8 +122,18 @@ public static class TestResultsCsvExporter
         return list;
     }
 
+    private static bool IsVelocity(string id) => string.Equals(id, ChannelIds.Velocity, StringComparison.OrdinalIgnoreCase);
+
+    private static void AppendThreshold(StringBuilder sb, ThresholdCondition condition, string? capturedUnit)
+    {
+        var unit = capturedUnit ?? ChannelRegistry.Instance.GetUnit(condition.ChannelId);
+        sb.Append(',').Append(CsvEscape(condition.ChannelId))
+            .Append(',').Append(CsvEscape(unit))
+            .Append(',').Append(condition.Threshold.ToString("R", CultureInfo.InvariantCulture));
+    }
+
     private static string F(double v) =>
-        v.ToString("0.00", CultureInfo.InvariantCulture);
+        double.IsFinite(v) ? v.ToString("0.00", CultureInfo.InvariantCulture) : "";
 
     private static string CsvEscape(string value)
     {

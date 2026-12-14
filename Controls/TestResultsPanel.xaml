@@ -425,7 +425,13 @@
                     <DataGridTextColumn x:Name="ColPass" Header="Pass"
                                         Binding="{Binding PassText}"
                                         IsReadOnly="True"
-                                        Width="56"/>
+                                        Width="56">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="ToolTip" Value="{Binding FailReason}"/>
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
                     <DataGridTemplateColumn x:Name="ColPassValues" Header="Pass values"
                                             Width="SizeToCells"
                                             MinWidth="120"

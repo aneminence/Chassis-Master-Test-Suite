@@ -3,57 +3,72 @@ using System.Threading.Channels;
 namespace Chassis_Master_Test_Suite.Core;
 
 /// <summary>
-/// CMTS 实时车辆数据总线。
-/// 用于在数据生产者和消费者之间传递 VehicleSample。
+/// The bounded queue is for live display. Recording has its own non-blocking
+/// admission before display eviction; Complete serializes with both routes.
 /// </summary>
 public sealed class DataBus
 {
+    private readonly object _gate = new();
     private readonly Channel<VehicleSample> _channel;
+    private readonly Action<VehicleSample>? _record;
+    private readonly Dictionary<string, long> _evicted = new(StringComparer.Ordinal);
+    private long _evictions;
+    private long _rejections;
+    private bool _completed;
 
-    /// <summary>
-    /// TryPublish / TryWrite 返回 false 的次数。
-    /// 当前 FullMode=DropOldest 时 TryWrite 通常恒成功，计数多保持 0；
-    /// 若日后改成 Wait/DropWrite，可直接观察背压丢弃。
-    /// </summary>
-    private long _droppedPublishCount;
+    public DataBus(int capacity = 2000) : this(capacity, null) { }
 
-    public DataBus(int capacity = 2000)
+    internal DataBus(int capacity, Action<VehicleSample>? record)
     {
+        _record = record;
         _channel = Channel.CreateBounded<VehicleSample>(
             new BoundedChannelOptions(capacity)
             {
                 FullMode = BoundedChannelFullMode.DropOldest,
                 SingleWriter = false,
                 SingleReader = false
+            }, dropped =>
+            {
+                // Channel calls this synchronously for the evicted item,
+                // not for the publish that caused the eviction.
+                var id = LiveVehicleRoster.ResolveKey(dropped);
+                _evicted[id] = _evicted.GetValueOrDefault(id) + 1;
+                _evictions++;
             });
     }
 
-    /// <summary>总线 TryPublish 失败次数（见字段注释）。</summary>
-    public long DroppedPublishCount =>
-        Interlocked.Read(ref _droppedPublishCount);
-
-    /// <summary>
-    /// 写入一条车辆数据。
-    /// </summary>
-    public bool TryPublish(VehicleSample sample)
+    public long DroppedPublishCount { get { lock (_gate) return _evictions + _rejections; } }
+    public long RejectedPublishCount { get { lock (_gate) return _rejections; } }
+    public IReadOnlyDictionary<string, long> EvictedByDevice
     {
-        if (_channel.Writer.TryWrite(sample))
-            return true;
-
-        Interlocked.Increment(ref _droppedPublishCount);
-        return false;
+        get { lock (_gate) return new Dictionary<string, long>(_evicted, StringComparer.Ordinal); }
     }
 
-    /// <summary>
-    /// 获取数据读取器。
-    /// </summary>
+    public bool TryPublish(VehicleSample sample)
+    {
+        ArgumentNullException.ThrowIfNull(sample);
+        lock (_gate)
+        {
+            if (_completed)
+            {
+                _rejections++;
+                return false;
+            }
+
+            _record?.Invoke(sample);
+            // DropOldest always admits while open. Complete uses the same lock.
+            return _channel.Writer.TryWrite(sample);
+        }
+    }
+
     public ChannelReader<VehicleSample> Reader => _channel.Reader;
 
-    /// <summary>
-    /// 完成数据总线。
-    /// </summary>
     public void Complete()
     {
-        _channel.Writer.TryComplete();
+        lock (_gate)
+        {
+            _completed = true;
+            _channel.Writer.TryComplete();
+        }
     }
 }
