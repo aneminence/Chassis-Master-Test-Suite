@@ -86,6 +86,11 @@ public static class SampleEnricher
             StringComparer.OrdinalIgnoreCase);
         foreach (var pair in sample.Channels)
             channels.Add(pair.Key, pair.Value);
+        // A recording may start here, without the earlier timestamp that
+        // prevents this row from contributing to the next interval.
+        if (sample.Timestamp < remoteHighWater)
+            channels[RemoteDistanceColumn] = RemoteDistanceInvalidObservation;
+
         channels[ChannelIds.ElapsedTest] = elapsedSeconds;
         channels[ChannelIds.DistanceTraveled] = distanceMeters;
 

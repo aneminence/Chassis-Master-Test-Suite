@@ -173,6 +173,37 @@ public class RemoteDistanceTests
         finally { temp.Delete(true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReorderedStart_DoesNotCountRecoveryAfterRecordingOrCut(bool cutPrefix)
+    {
+        var rows = new[] { 0, 100, 50, 200, 300 }.Select(i => Frame(i, 36, i * .1)).ToList();
+        var live = Live(rows);
+        var temp = Directory.CreateTempSubdirectory("cmts-reordered-start-");
+        try
+        {
+            var file = Path.Combine(temp.FullName, "source.vbo");
+            // Raw rows reproduce an older file with no persisted high-water information.
+            await using (var recorder = new VboRecorder(file))
+                foreach (var row in cutPrefix ? rows : live.Skip(2))
+                    Assert.True(recorder.TryWrite(row));
+
+            if (cutPrefix)
+            {
+                var session = VboTrackCutter.Load(file).Session;
+                session.AddMark(2);
+                session.Cut(KmlCutMode.BeforeCursor);
+                file = Path.Combine(temp.FullName, "cut.vbo");
+                VboTrackCutter.Export(session, file);
+            }
+
+            var disk = SampleEnricher.EnrichAll(new VboReader(file).ReadAll());
+            Assert.Equal(new[] { 0d, 0, 10 }, disk.Select(Distance));
+        }
+        finally { temp.Delete(true); }
+    }
+
     [Fact]
     public void ExplicitNewSegmentAfterShortNetworkResetDoesNotBridge()
     {

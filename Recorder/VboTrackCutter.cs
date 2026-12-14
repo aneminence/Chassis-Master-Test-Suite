@@ -36,7 +36,22 @@ public static class VboTrackCutter
                 samples, new DateTimeOffset(local, offset)).ToList();
         }
 
-        var enriched = SlopeEnricher.EnrichAll(SampleEnricher.EnrichAll(samples)).ToList();
+        var distances = SampleEnricher.EnrichAll(samples);
+        // Older recordings only stored the original mode. Preserve the inferred
+        // invalid marker before a prefix cut can remove the evidence of reordering.
+        int modeColumn = reader.Columns.FindIndex(c =>
+            c.Equals(SampleEnricher.RemoteDistanceColumn, StringComparison.OrdinalIgnoreCase));
+        if (modeColumn >= 0)
+        {
+            for (int i = 0; i < distances.Count; i++)
+            {
+                if (distances[i].Timestamp < distances[i].RemoteDistanceHighWaterTimestamp &&
+                    SampleEnricher.RemoteDistanceMode(samples[i]) == SampleEnricher.RemoteDistanceContinuous)
+                    rawLines[i] = MarkReordered(rawLines[i], modeColumn);
+            }
+        }
+
+        var enriched = SlopeEnricher.EnrichAll(distances).ToList();
         if (enriched.Count != rawLines.Count)
             throw new InvalidOperationException("VBO enrichment changed the sample count.");
 
@@ -59,6 +74,22 @@ public static class VboTrackCutter
                 ? SessionMetadata.FromVboLines(reader.SessionData)
                 : null
         };
+    }
+
+    private static string MarkReordered(string line, int modeColumn)
+    {
+        // Match VboReader's space-delimited fields without reformatting other columns.
+        int column = 0;
+        foreach (var range in line.AsSpan().Split(' '))
+        {
+            if (range.Start.Equals(range.End) || column++ != modeColumn)
+                continue;
+
+            var invalid = SampleEnricher.RemoteDistanceInvalidObservation.ToString(
+                System.Globalization.CultureInfo.InvariantCulture);
+            return string.Concat(line.AsSpan()[..range.Start], invalid, line.AsSpan()[range.End..]);
+        }
+        return line;
     }
 
     public static void Export(OfflineCutSession session, string path)
