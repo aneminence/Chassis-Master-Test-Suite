@@ -13,7 +13,14 @@ public sealed class MultiDeviceRecordingSession : IDisposable, IAsyncDisposable
 {
     private readonly object _gate = new();
     private readonly string _directory;
-    private readonly Dictionary<string, DeviceRecorder> _recorders = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RecordingOutput> _recorders = new(StringComparer.Ordinal);
+    private readonly List<RecordingOutput> _outputs = [];
+    private readonly List<Task> _allStops = [];
+    private readonly Dictionary<string, Task<string?>> _deviceStops = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RecordingReport> _openErrors = new(StringComparer.Ordinal);
+    private readonly List<RecordingReport> _previousErrors = [];
+    private readonly Func<string, string, VboRecorder> _create;
+    private Task<IReadOnlyList<string>>? _stopping;
     private readonly HashSet<string> _closedThisSession = new(StringComparer.Ordinal);
     private bool _recording;
     private bool _disposed;
@@ -22,7 +29,11 @@ public sealed class MultiDeviceRecordingSession : IDisposable, IAsyncDisposable
         : this(Path.Combine(AppContext.BaseDirectory, "Recordings")) { }
 
     internal MultiDeviceRecordingSession(string directory)
+        : this(directory, RecordingSession.CreateNamedRecorder) { }
+
+    internal MultiDeviceRecordingSession(string directory, Func<string, string, VboRecorder> create)
     {
+        _create = create ?? throw new ArgumentNullException(nameof(create));
         if (string.IsNullOrWhiteSpace(directory))
             throw new ArgumentException("Directory is required.", nameof(directory));
         _directory = directory;
@@ -31,6 +42,24 @@ public sealed class MultiDeviceRecordingSession : IDisposable, IAsyncDisposable
     public bool IsRecording
     {
         get { lock (_gate) return _recording; }
+    }
+
+    // A later source switch should join an active drain, but must not
+    // rethrow a previously reported failure from a completed session.
+    internal bool HasPendingRecording
+    {
+        get { lock (_gate) return _recording || _stopping is { IsCompleted: false }; }
+    }
+
+    // Retain disconnected files and failures until a new session begins.
+    public IReadOnlyList<RecordingReport> Reports
+    {
+        get
+        {
+            lock (_gate)
+                return _outputs.SelectMany(o => o.Snapshot())
+                    .Concat(_previousErrors).Concat(_openErrors.Values).ToArray();
+        }
     }
 
     public IReadOnlyList<string> CurrentFilePaths
@@ -50,17 +79,27 @@ public sealed class MultiDeviceRecordingSession : IDisposable, IAsyncDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            var wasRecording = _recording;
-            _recording = true;
-            if (!wasRecording)
+            if (!_recording)
+            {
+                if (_stopping is { IsCompleted: false })
+                    throw new InvalidOperationException("Previous local recordings are still closing.");
+                _recording = true;
+                _stopping = null;
                 _closedThisSession.Clear();
+                _deviceStops.Clear();
+                _outputs.Clear();
+                _allStops.Clear();
+                _openErrors.Clear();
+                _previousErrors.Clear();
+            }
             var stamp = now ?? DateTime.Now;
+            var failures = new List<Exception>();
             foreach (var device in devices)
             {
-                if (!string.IsNullOrWhiteSpace(device.DeviceId))
-                    _closedThisSession.Remove(device.DeviceId.Trim());
-                EnsureUnlocked(device.DeviceId, device.Label, stamp);
+                try { OpenDevice(device.DeviceId, device.Label, stamp); }
+                catch (Exception ex) when (IsStorageError(ex)) { failures.Add(ex); }
             }
+            if (failures.Count != 0) throw new AggregateException(failures);
             return CurrentPathsUnlocked();
         }
     }
@@ -72,10 +111,18 @@ public sealed class MultiDeviceRecordingSession : IDisposable, IAsyncDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!_recording)
                 return null;
-            if (!string.IsNullOrWhiteSpace(deviceId))
-                _closedThisSession.Remove(deviceId.Trim());
-            return EnsureUnlocked(deviceId, label, now ?? DateTime.Now);
+            return OpenDevice(deviceId, label, now ?? DateTime.Now);
         }
+    }
+
+    private string? OpenDevice(string deviceId, string? label, DateTime now)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return null;
+        var key = deviceId.Trim();
+        _closedThisSession.Remove(key);
+        _deviceStops.Remove(key);
+        if (_openErrors.Remove(key, out var previous)) _previousErrors.Add(previous);
+        return EnsureUnlocked(key, label, now);
     }
 
     public void TryWrite(VehicleSample sample)
@@ -91,51 +138,64 @@ public sealed class MultiDeviceRecordingSession : IDisposable, IAsyncDisposable
             {
                 if (_closedThisSession.Contains(key))
                     return;
-                EnsureUnlocked(key, sample.VehicleLabel, DateTime.Now);
-                if (!_recorders.TryGetValue(key, out recorder))
+                if (!_openErrors.ContainsKey(key))
+                {
+                    try { EnsureUnlocked(key, sample.VehicleLabel, DateTime.Now); }
+                    catch (Exception ex) when (IsStorageError(ex))
+                    {
+                        // Keep the source alive. Reports retain the failure, and
+                        // an explicit reconnect can retry in a fresh segment.
+                    }
+                }
+                if (_openErrors.TryGetValue(key, out var failure))
+                {
+                    _openErrors[key] = failure with
+                    {
+                        Received = failure.Received + 1,
+                        Unconfirmed = failure.Unconfirmed + 1,
+                        NetworkGaps = sample.NetworkGapBefore is long gap
+                            ? RecordingGap.Add(failure.NetworkGaps ?? 0, failure.Received == 0 ? 0 : gap)
+                            : failure.NetworkGaps
+                    };
                     return;
+                }
+                recorder = _recorders[key];
             }
 
-            recorder.Recorder.TryWrite(sample);
+            recorder.Write(sample);
         }
     }
 
     public Task<string?> StopDeviceAsync(string deviceId)
     {
-        Task? stopping = null;
-        string? path = null;
         lock (_gate)
         {
-            var key = string.IsNullOrWhiteSpace(deviceId) ? null : deviceId.Trim();
-            if (key is not null)
-                _closedThisSession.Add(key);
-            if (key is not null && _recorders.Remove(key, out var recorder))
-            {
-                path = recorder.FilePath;
-                stopping = recorder.Recorder.StopAsync();
-            }
+            if (string.IsNullOrWhiteSpace(deviceId)) return Task.FromResult<string?>(null);
+            var key = deviceId.Trim();
+            if (_deviceStops.TryGetValue(key, out var pending)) return pending;
+            _closedThisSession.Add(key);
+            if (!_recorders.Remove(key, out var recorder))
+                return Task.FromResult<string?>(null);
+            var stop = WaitPathAsync(recorder.StopAsync(), recorder.FilePath);
+            _allStops.Add(stop);
+            return _deviceStops[key] = stop;
         }
-
-        if (stopping is null)
-            return Task.FromResult<string?>(null);
-
-        return WaitPathAsync(stopping, path);
     }
 
     public Task<IReadOnlyList<string>> StopAsync()
     {
-        List<(Task Task, string Path)> stopping;
         lock (_gate)
         {
+            if (_stopping is not null) return _stopping;
             _recording = false;
-            _closedThisSession.Clear();
-            stopping = _recorders.Values
-                .Select(recorder => (recorder.Recorder.StopAsync(), recorder.FilePath))
-                .ToList();
-            _recorders.Clear();
+            var paths = CurrentPathsUnlocked();
+            foreach (var key in _recorders.Keys.ToArray())
+                StopDeviceAsync(key);
+            // Includes already-detached devices and past generations of the
+            // same device. Never report success before every writer closes.
+            return _stopping = WaitAllAsync(_allStops.ToArray(),
+                paths, _openErrors.Count + _previousErrors.Count);
         }
-
-        return WaitAllAsync(stopping);
     }
 
     public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
@@ -196,9 +256,19 @@ public sealed class MultiDeviceRecordingSession : IDisposable, IAsyncDisposable
             return existing.FilePath;
 
         var stem = BuildFileStem(now, key, label);
-        var recorder = RecordingSession.CreateNamedRecorder(_directory, stem);
-        _recorders[key] = new DeviceRecorder(recorder, recorder.FilePath);
-        return recorder.FilePath;
+        try
+        {
+            var output = new RecordingOutput(_create(_directory, stem), key);
+            _recorders.Add(key, output);
+            _outputs.Add(output);
+            return output.FilePath;
+        }
+        catch (Exception ex) when (IsStorageError(ex))
+        {
+            _openErrors[key] = new RecordingReport(key, stem + ".vbo (not opened)", 0,
+                0, 0, 0, 0, null, true, ex.GetType().Name);
+            throw;
+        }
     }
 
     private List<string> CurrentPathsUnlocked() =>
@@ -210,27 +280,15 @@ public sealed class MultiDeviceRecordingSession : IDisposable, IAsyncDisposable
         return path;
     }
 
+    private static bool IsStorageError(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
+
     private static async Task<IReadOnlyList<string>> WaitAllAsync(
-        List<(Task Task, string Path)> stopping)
+        Task[] drains, List<string> paths, int openFailures)
     {
-        if (stopping.Count == 0)
-            return Array.Empty<string>();
-
-        var tasks = stopping.Select(item => item.Task).ToArray();
-        try
-        {
-            await Task.WhenAll(tasks).ConfigureAwait(false);
-        }
-        catch
-        {
-            var first = tasks.Select(task => task.Exception).FirstOrDefault(ex => ex is not null);
-            if (first is not null)
-                throw first.InnerException ?? first;
-            throw;
-        }
-
-        return stopping.Select(item => item.Path).ToList();
+        await Task.WhenAll(drains).ConfigureAwait(false);
+        if (openFailures > 0)
+            throw new IOException($"Failed to open {openFailures} local recording(s).");
+        return paths;
     }
-
-    private readonly record struct DeviceRecorder(VboRecorder Recorder, string FilePath);
 }

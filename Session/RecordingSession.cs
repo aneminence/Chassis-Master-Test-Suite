@@ -24,7 +24,8 @@ public sealed class RecordingSession : IDisposable, IAsyncDisposable
 {
     private readonly object _gate = new();
     private readonly Func<VboRecorder> _createRecorder;
-    private VboRecorder? _recorder;
+    private RecordingOutput? _recorder;
+    private RecordingOutput? _last;
     private bool _disposed;
     private RecordingState _state;
     private long? _recordingStartTimestamp;
@@ -49,6 +50,7 @@ public sealed class RecordingSession : IDisposable, IAsyncDisposable
         for (var suffix = 1; ; suffix++)
         {
             var path = Path.Combine(directory, suffix == 1 ? $"{stem}.vbo" : $"{stem}_{suffix}.vbo");
+            if (File.Exists(path + ".integrity.json")) continue;
             FileStream stream;
             try
             {
@@ -78,7 +80,12 @@ public sealed class RecordingSession : IDisposable, IAsyncDisposable
     /// </summary>
     public long? RecordingStartTimestamp { get { lock (_gate) return _recordingStartTimestamp; } }
 
-    public long DroppedSamples { get { lock (_gate) return _recorder?.DroppedSamples ?? 0; } }
+    public long DroppedSamples { get { lock (_gate) return (_recorder ?? _last)?.DroppedSamples ?? 0; } }
+
+    public IReadOnlyList<RecordingReport> Reports
+    {
+        get { lock (_gate) return (_recorder ?? _last)?.Snapshot() ?? []; }
+    }
 
     public string? CurrentFilePath { get { lock (_gate) return _recorder?.FilePath; } }
 
@@ -106,11 +113,13 @@ public sealed class RecordingSession : IDisposable, IAsyncDisposable
 
             if (state == RecordingState.Recording && _recorder is null)
             {
-                _recorder = _createRecorder();
+                _recorder = new RecordingOutput(_createRecorder());
+                _last = null;
                 _stopTask = Task.CompletedTask;
                 _recordingStartTimestamp = null;
             }
 
+            if (state == RecordingState.Paused) _recorder?.BreakContinuity();
             _state = state;
         }
     }
@@ -144,6 +153,7 @@ public sealed class RecordingSession : IDisposable, IAsyncDisposable
         _recordingStartTimestamp = null;
         if (_recorder is not null)
         {
+            _last = _recorder;
             _stopTask = _recorder.StopAsync();
             _recorder = null;
         }
@@ -163,7 +173,7 @@ public sealed class RecordingSession : IDisposable, IAsyncDisposable
                 return;
 
             _recordingStartTimestamp ??= sample.Timestamp;
-            _recorder?.TryWrite(sample);
+            _recorder!.Write(sample);
         }
     }
 

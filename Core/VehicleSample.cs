@@ -21,6 +21,9 @@ public sealed class VehicleSample
     /// </summary>
     public long Sequence { get; init; }
 
+    // Ingress only; not sent on the wire or inferred from display samples.
+    internal long? NetworkGapBefore { get; set; }
+
     /// <summary>
     /// 车辆速度，单位：km/h。
     /// </summary>

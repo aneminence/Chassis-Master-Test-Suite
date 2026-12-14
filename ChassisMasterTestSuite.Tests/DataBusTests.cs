@@ -15,8 +15,7 @@ public class DataBusTests
         Assert.True(bus.TryPublish(Sample(4)));
         Assert.True(bus.TryPublish(Sample(5)));
 
-        // DropOldest: TryWrite typically always succeeds → DroppedPublishCount stays 0.
-        Assert.Equal(0, bus.DroppedPublishCount);
+        Assert.Equal(2, bus.DroppedPublishCount);
 
         var received = new List<long>();
         while (bus.Reader.TryRead(out var sample))
@@ -38,6 +37,33 @@ public class DataBusTests
         Assert.True(bus.Reader.TryRead(out var sample));
         Assert.Equal(7, sample.Sequence);
         Assert.False(bus.Reader.TryRead(out _));
+    }
+
+    [Fact]
+    public void CapacityTwo_ThreeSuccessfulPublishes_OneEviction()
+    {
+        var bus = new DataBus(2);
+        foreach (var n in new[] { 1, 2, 3 }) Assert.True(bus.TryPublish(Sample(n)));
+        Assert.Equal(1, bus.DroppedPublishCount);
+        Assert.True(bus.Reader.TryRead(out var second));
+        Assert.True(bus.Reader.TryRead(out var third));
+        Assert.Equal((2L, 3L), (second.Sequence, third.Sequence));
+        Assert.False(bus.Reader.TryRead(out _));
+    }
+
+    [Fact]
+    public void CapacityTwo_A1B1B2_EvictionIsLocalEvenWhenAdmissionSucceeded()
+    {
+        var bus = new DataBus(2);
+        Assert.True(bus.TryPublish(new() { VehicleId = "A", Sequence = 1 }));
+        Assert.True(bus.TryPublish(new() { VehicleId = "B", Sequence = 1 }));
+        Assert.True(bus.TryPublish(new() { VehicleId = "B", Sequence = 2 }));
+        Assert.True(bus.Reader.TryRead(out var first));
+        Assert.True(bus.Reader.TryRead(out var last));
+        Assert.Equal(("B", 1L), (first.VehicleId, first.Sequence));
+        Assert.Equal(("B", 2L), (last.VehicleId, last.Sequence));
+        Assert.Equal(1, bus.DroppedPublishCount);
+        Assert.Equal("A", Assert.Single(bus.EvictedByDevice).Key);
     }
 
     private static VehicleSample Sample(long sequence) =>
