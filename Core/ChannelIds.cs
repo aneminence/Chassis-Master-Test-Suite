@@ -18,6 +18,10 @@ public static class ChannelIds
     /// <summary>坡度（%）：100 * Δh / Δs，基于 DistanceTraveled 窗口。</summary>
     public const string SlopePct = "slope_pct";
 
+    // Metadata for readers that retain numeric placeholders for legacy plots.
+    internal const string MissingSourceValuePrefix = "cmts_internal_missing_";
+    internal static string MissingSourceValueKey(string channelId) => MissingSourceValuePrefix + channelId;
+
     public const string Velocity = "velocity";
     public const string Longacc = "Longacc";
     public const string Latacc = "Latacc";

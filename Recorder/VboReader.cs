@@ -361,11 +361,18 @@ public sealed class VboReader
         var yawRate = Raw("Yaw_Rate");
 
         // Preserve missing/invalid source values before the legacy Raw() zero defaults
-        // replace them. These two private flags are not offered as plot channels.
-        if (!channels.TryGetValue(usesShiftedGSpotLayout ? "time" : "heading", out var rawHeading)
+        // replace them. These flags are not offered as plot channels.
+        MarkMissingNormalizedValue(channels, tokens, ChannelIds.Longacc);
+        MarkMissingNormalizedValue(channels, tokens, ChannelIds.Latacc);
+        MarkMissingNormalizedValue(channels, tokens, ChannelIds.ZAccel);
+        MarkMissingNormalizedValue(channels, tokens, ChannelIds.YawRate);
+        MarkMissingNormalizedValue(channels, tokens, ChannelIds.Latitude);
+        MarkMissingNormalizedValue(channels, tokens, ChannelIds.Longitude);
+        MarkMissingNormalizedValue(channels, tokens, ChannelIds.Height);
+        if (!TryColumn(usesShiftedGSpotLayout ? "time" : "heading", tokens, out var rawHeading)
             || !double.IsFinite(rawHeading))
             channels[VehicleHeadingResolver.MissingHeadingKey] = 1;
-        if (!channels.TryGetValue(usesShiftedGSpotLayout ? "sats" : "velocity", out var rawSpeed)
+        if (!TryColumn(usesShiftedGSpotLayout ? "sats" : "velocity", tokens, out var rawSpeed)
             || !double.IsFinite(rawSpeed))
             channels[VehicleHeadingResolver.MissingSpeedKey] = 1;
 
@@ -399,6 +406,12 @@ public sealed class VboReader
             Altitude = altitude,
             Channels = channels
         };
+    }
+
+    private void MarkMissingNormalizedValue(Dictionary<string, double> channels, string[] tokens, string id)
+    {
+        if (!TryColumn(id, tokens, out var value) || !double.IsFinite(value))
+            channels[ChannelIds.MissingSourceValueKey(id)] = 1;
     }
 
     private static void ConvertGIfPresent(

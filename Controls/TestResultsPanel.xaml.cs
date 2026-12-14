@@ -797,6 +797,7 @@ public partial class TestResultsPanel : UserControl
                     SourceFileId = source.Id,
                     StartTimestampMs = r.StartTimestampMs,
                     EndTimestampMs = r.EndTimestampMs,
+                    InterruptedAtTimestampMs = r.InterruptedAtTimestampMs,
                     DurationSeconds = r.DurationSeconds,
                     StartSpeedKph = r.StartSpeedKph,
                     EndSpeedKph = r.EndSpeedKph,
@@ -966,7 +967,10 @@ public partial class TestResultsPanel : UserControl
                     return false;
                 }
 
-                definition = TestDefinition.CustomSpeed(start, end, channelId);
+                var channelUnit = MathsChannelStore.Instance.Definitions
+                    .FirstOrDefault(d => string.Equals(d.Id, channelId, StringComparison.OrdinalIgnoreCase))?.Unit
+                    ?? ChannelRegistry.Instance.GetUnit(channelId);
+                definition = TestDefinition.CustomSpeed(start, end, channelId, channelUnit);
                 return true;
 
             case TestType.Gate:
@@ -1746,6 +1750,8 @@ public partial class TestResultsPanel : UserControl
 
         public string PassText { get; init; } = "";
 
+        public string FailReason { get; init; } = "";
+
         /// <summary>Highlighted Pass-condition measured values for the grid.</summary>
         public IReadOnlyList<PassValueChipVm> PassValues { get; init; } =
             Array.Empty<PassValueChipVm>();
@@ -1784,14 +1790,18 @@ public partial class TestResultsPanel : UserControl
                     : a.SourceLabel,
                 StartTimeText = FormatBeijing(r.StartTimestampMs, tz),
                 EndTimeText = FormatBeijing(r.EndTimestampMs, tz),
-                DurationText = r.DurationSeconds.ToString("0.00", CultureInfo.InvariantCulture),
-                DeltaVText = r.DeltaSpeedKph.ToString("0.00", CultureInfo.InvariantCulture),
-                DistanceText = r.DistanceMeters.ToString("0.00", CultureInfo.InvariantCulture),
+                DurationText = FormatMeasurement(r.DurationSeconds),
+                DeltaVText = FormatMeasurement(r.DeltaSpeedKph),
+                DistanceText = FormatMeasurement(r.DistanceMeters),
                 PassText = r.Pass ? "Pass" : "Fail",
+                FailReason = r.FailReason,
                 PassValues = chips,
                 SectorTimes = r.SectorTimes.Select(SectorTimeCellVm.From).ToArray()
             };
         }
+
+        private static string FormatMeasurement(double value) =>
+            double.IsFinite(value) ? value.ToString("0.00", CultureInfo.InvariantCulture) : "—";
 
         private static string FormatBeijing(long unixMs, TimeZoneInfo tz)
         {

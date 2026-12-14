@@ -55,7 +55,11 @@ public static class TestResultsLiveMerge
         var added = new List<AnnotatedTestRun>();
         foreach (var run in computed)
         {
-            if (run.Result.EndTimestampMs <= cutoffEndMs)
+            // An out-of-order offending timestamp may be older than both the
+            // last observed point and the current watch cutoff.
+            var resultTime = Math.Max(run.Result.EndTimestampMs,
+                run.Result.InterruptedAtTimestampMs ?? run.Result.EndTimestampMs);
+            if (resultTime <= cutoffEndMs)
                 continue;
             if (!seenKeys.Add(RunKey(run.Result)))
                 continue;

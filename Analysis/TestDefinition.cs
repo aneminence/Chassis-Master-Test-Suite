@@ -13,6 +13,9 @@ public sealed class TestDefinition
 
     public ThresholdCondition End { get; init; } = null!;
 
+    /// <summary>Unit captured at configuration for a custom threshold channel.</summary>
+    public string? CustomTriggerUnit { get; init; }
+
     /// <summary>
     /// 可选：最长允许时长（秒）。超过则 Pass=false；未设置则完成即 Pass。
     /// </summary>
@@ -62,12 +65,14 @@ public sealed class TestDefinition
     public static TestDefinition CustomSpeed(
         double startKph,
         double endKph,
-        string channelId = ChannelIds.Velocity)
+        string channelId = ChannelIds.Velocity,
+        string? channelUnit = null)
     {
         var rising = endKph >= startKph;
         return new TestDefinition
         {
             Type = TestType.Custom,
+            CustomTriggerUnit = channelUnit ?? ChannelRegistry.Instance.GetUnit(channelId),
             Start = new ThresholdCondition
             {
                 ChannelId = channelId,
