@@ -11,6 +11,10 @@ public sealed class SampleSource
 
     public required string Label { get; init; }
 
+    // Session-local discriminator for duplicate display names, not a file path.
+    internal static string ReviewLabel(string label, Guid? id) =>
+        id is Guid key ? $"{label} [{key}]" : label;
+
     public string ColorHex { get; init; } = "#C8A34A";
 
     public required IReadOnlyList<VehicleSample> Samples { get; init; }

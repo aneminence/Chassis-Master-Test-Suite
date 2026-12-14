@@ -31,6 +31,19 @@ public sealed class GateStore
     public GateDefinition? Find(Guid id) =>
         _gates.FirstOrDefault(g => g.Id == id);
 
+    // A missing sector invalidates the definition, never silently shorten a lap.
+    internal List<GateDefinition>? ResolveSectors(IEnumerable<Guid?> ids)
+    {
+        var result = new List<GateDefinition>();
+        foreach (var id in ids)
+        {
+            if (id is not Guid key || Find(key) is not { IsValid: true } gate)
+                return null;
+            result.Add(gate);
+        }
+        return result;
+    }
+
     private static readonly string[] ColorPalette =
     {
         "#3FBF6F", "#4A9FD8", "#E08A4A", "#C06AD8", "#5AC8C8",
@@ -131,9 +144,18 @@ public sealed class GateStore
     public bool SetWidth(Guid id, double widthMeters)
     {
         var gate = Find(id);
-        if (gate is null || widthMeters < 0.5)
+        if (gate is null || !double.IsFinite(widthMeters) || widthMeters < 0.5)
             return false;
         gate.WidthMeters = widthMeters;
+        Raise();
+        return true;
+    }
+
+    public bool SetHeading(Guid id, double headingDeg)
+    {
+        if (Find(id) is not { } gate || !double.IsFinite(headingDeg))
+            return false;
+        gate.HeadingDeg = headingDeg;
         Raise();
         return true;
     }
@@ -194,7 +216,7 @@ public sealed class GateStore
                 existing.Latitude = gate.Latitude;
                 existing.Longitude = gate.Longitude;
                 existing.WidthMeters = gate.WidthMeters > 0.1 ? gate.WidthMeters : existing.WidthMeters;
-                existing.HeadingDeg = gate.HeadingDeg ?? existing.HeadingDeg;
+                existing.HeadingDeg = gate.HeadingDeg;
                 SelectedId = existing.Id;
                 Raise();
                 return;

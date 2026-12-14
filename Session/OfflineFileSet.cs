@@ -52,6 +52,10 @@ public sealed class OfflineFileSet
     private readonly List<OfflineFileEntry> _files = new();
     private int _colorIndex;
 
+    // Membership or sample replacement (including edits with the original ID).
+    // Visibility, selection and color are presentation only.
+    public event Action? DataChanged;
+
     public IReadOnlyList<OfflineFileEntry> Files => _files;
 
     public int Count => _files.Count;
@@ -117,6 +121,7 @@ public sealed class OfflineFileSet
 
         _files.Add(entry);
         SelectedId = entry.Id; // 新打开的文件成为当前选中
+        DataChanged?.Invoke();
         return entry;
     }
 
@@ -172,6 +177,7 @@ public sealed class OfflineFileSet
         var removed = _files.RemoveAll(f => f.Id == id) > 0;
         if (removed && SelectedId == id)
             SelectedId = _files.Count > 0 ? _files[0].Id : null;
+        if (removed) DataChanged?.Invoke();
         return removed;
     }
 
@@ -185,6 +191,7 @@ public sealed class OfflineFileSet
             return false;
         entry.Samples = samples;
         entry.ColumnNames = columnNames;
+        DataChanged?.Invoke();
         return true;
     }
 
@@ -212,9 +219,11 @@ public sealed class OfflineFileSet
 
     public void Clear()
     {
+        var hadFiles = _files.Count > 0;
         _files.Clear();
         _colorIndex = 0;
         SelectedId = null;
+        if (hadFiles) DataChanged?.Invoke();
     }
 
     /// <summary>所有已打开文件列名的并集。</summary>

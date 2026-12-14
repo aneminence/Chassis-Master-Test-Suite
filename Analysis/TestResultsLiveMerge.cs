@@ -35,7 +35,7 @@ public static class TestResultsLiveMerge
 
             // An interruption is detected by the sample after the last good sample.
             return runs.Where(run =>
-                run.EndSampleIndex + (run.InterruptedAtTimestampMs.HasValue ? 1 : 0) >= firstNew);
+                (run.CompletionSampleIndex ?? run.EndSampleIndex + (run.InterruptedAtTimestampMs.HasValue ? 1 : 0)) >= firstNew);
         }
 
         private int FirstNewSampleIndex(SampleSource source)
