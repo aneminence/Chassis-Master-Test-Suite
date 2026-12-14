@@ -263,6 +263,11 @@ public static class GateRunEngine
         var d1 = At(endIndex, window.EndT, Distance);
         if (d1 > d0 && d1 - d0 < 1_000_000)
             return (d1 - d0, "DistanceTraveled");
+        // For mixed-rate remote logs zero accepted distance cannot trigger a
+        // coordinate fallback (the gap or held positions were already rejected).
+        if (SampleEnricher.RemoteDistanceMode(samples[startIndex]) != 0 ||
+            SampleEnricher.RemoteDistanceMode(samples[endIndex]) != 0)
+            return (0, "None");
 
         double integrated = 0;
         for (var i = startIndex; i <= endIndex; i++)

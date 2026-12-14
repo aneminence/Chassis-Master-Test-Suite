@@ -15,6 +15,12 @@ public sealed class VehicleSample
     /// </summary>
     public long Timestamp { get; init; }
 
+    // Enricher-only scalar carried on the prior sample of this vehicle, never serialized.
+    internal long? RemoteDistanceHighWaterTimestamp { get; init; }
+
+    // Receiver epoch rides on every frame so dropping a boundary marker cannot join streams.
+    internal long? RemoteDistanceSegment { get; init; }
+
     /// <summary>
     /// 数据包序号。
     /// 用于检测丢包、乱序等情况。

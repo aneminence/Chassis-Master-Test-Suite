@@ -5,6 +5,17 @@ namespace Chassis_Master_Test_Suite.Core;
 /// </summary>
 public static class SampleEnricher
 {
+    // Receiver-origin tag and additive VBO column, not a wire-protocol field.
+    internal const string RemoteDistanceColumn = "CMTS_remote_distance";
+    internal const double RemoteDistanceContinuous = 1;
+    internal const double RemoteDistanceNewSegment = 2;
+    internal const double RemoteDistanceInvalidObservation = 3;
+
+    internal static double RemoteDistanceMode(VehicleSample sample) =>
+        sample.Channels.TryGetValue(RemoteDistanceColumn, out var mode)
+            && mode is RemoteDistanceContinuous or RemoteDistanceNewSegment or RemoteDistanceInvalidObservation
+            ? mode : 0;
+
     private const double EarthRadiusMeters = 6_371_000.0;
 
     /// <summary>
@@ -23,11 +34,8 @@ public static class SampleEnricher
 
         foreach (var sample in samples)
         {
-            var stepDistance = prev is null ? 0 : MeasureStepDistance(prev, sample);
-            distanceM += stepDistance ?? 0;
-            var elapsedS = Math.Max(0, (sample.Timestamp - originTs) / 1000.0);
-            result.Add(WithSynthetic(sample, elapsedS, distanceM, stepDistance.HasValue));
-            prev = sample;
+            prev = EnrichLive(sample, originTs, ref distanceM, prev);
+            result.Add(prev);
         }
 
         return result;
@@ -48,7 +56,18 @@ public static class SampleEnricher
             0,
             (sample.Timestamp - sessionOriginTimestampMs) / 1000.0);
 
-        return WithSynthetic(sample, elapsedS, cumulativeDistanceM, stepDistance.HasValue);
+        long? highWater = null;
+        var mode = RemoteDistanceMode(sample);
+        if (mode != 0)
+        {
+            highWater = sample.Timestamp;
+            if (mode != RemoteDistanceNewSegment && previous is not null &&
+                RemoteDistanceMode(previous) != 0 &&
+                SameRemoteDistanceSegment(previous, sample))
+                highWater = Math.Max(sample.Timestamp, previous.RemoteDistanceHighWaterTimestamp ?? previous.Timestamp);
+        }
+
+        return WithSynthetic(sample, elapsedS, cumulativeDistanceM, stepDistance.HasValue, highWater);
     }
 
     public static VehicleSample WithSynthetic(
@@ -61,13 +80,19 @@ public static class SampleEnricher
         VehicleSample sample,
         double elapsedSeconds,
         double distanceMeters,
-        bool hasStepDistance)
+        bool hasStepDistance,
+        long? remoteHighWater = null)
     {
         var channels = new Dictionary<string, double>(
             sample.Channels.Count + (hasStepDistance ? 2 : 3),
             StringComparer.OrdinalIgnoreCase);
         foreach (var pair in sample.Channels)
             channels.Add(pair.Key, pair.Value);
+        // A recording may start here, without the earlier timestamp that
+        // prevents this row from contributing to the next interval.
+        if (sample.Timestamp < remoteHighWater)
+            channels[RemoteDistanceColumn] = RemoteDistanceInvalidObservation;
+
         channels[ChannelIds.ElapsedTest] = elapsedSeconds;
         channels[ChannelIds.DistanceTraveled] = distanceMeters;
         if (hasStepDistance)
@@ -78,6 +103,8 @@ public static class SampleEnricher
         return new VehicleSample
         {
             Timestamp = sample.Timestamp,
+            RemoteDistanceHighWaterTimestamp = remoteHighWater,
+            RemoteDistanceSegment = sample.RemoteDistanceSegment,
             Sequence = sample.Sequence,
             SpeedKph = sample.SpeedKph,
             LongitudinalAcceleration = sample.LongitudinalAcceleration,
@@ -105,6 +132,26 @@ public static class SampleEnricher
 
     private static double? MeasureStepDistance(VehicleSample previous, VehicleSample sample)
     {
+        var previousRemote = RemoteDistanceMode(previous);
+        var currentRemote = RemoteDistanceMode(sample);
+        if (previousRemote != 0 || currentRemote != 0)
+        {
+            // A remote envelope is paced by the IMU, not by new positions.
+            // Use one integrator for the whole run, never a position-delta fallback.
+            if (previousRemote == 0 || currentRemote != RemoteDistanceContinuous ||
+                previousRemote == RemoteDistanceInvalidObservation ||
+                (previous.RemoteDistanceHighWaterTimestamp is long highWater && previous.Timestamp < highWater) ||
+                !SameRemoteDistanceSegment(previous, sample))
+                return null;
+
+            var interval = (sample.Timestamp - previous.Timestamp) / 1000.0;
+            if (interval <= 0 || interval > 5 ||
+                !TryRemoteSpeed(previous, out var v0) || !TryRemoteSpeed(sample, out var v1))
+                return null;
+
+            return (v0 + v1) * 0.5 / 3.6 * interval;
+        }
+
         var hasGps = HasPosition(previous) && HasPosition(sample);
         if (hasGps)
         {
@@ -123,6 +170,17 @@ public static class SampleEnricher
         return hasGps && previous.Latitude == sample.Latitude && previous.Longitude == sample.Longitude
             ? 0
             : null;
+    }
+
+    private static bool SameRemoteDistanceSegment(VehicleSample previous, VehicleSample sample) =>
+        previous.RemoteDistanceSegment == sample.RemoteDistanceSegment &&
+        string.Equals(previous.VehicleId, sample.VehicleId, StringComparison.Ordinal);
+
+    private static bool TryRemoteSpeed(VehicleSample sample, out double kph)
+    {
+        kph = sample.SpeedKph;
+        return kph >= 0 && kph <= 400 &&
+            !sample.Channels.ContainsKey(VehicleHeadingResolver.MissingSpeedKey);
     }
 
     private static bool HasPosition(VehicleSample sample) =>
