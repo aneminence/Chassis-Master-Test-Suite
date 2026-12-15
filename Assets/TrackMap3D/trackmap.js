@@ -14,6 +14,7 @@
     terrainLoading: "正在加载在线 DEM 地形…",
     terrainError: "在线高程暂不可用，当前地面不含地形起伏。可重试连接。",
     waiting: "等待 GPS 数据",
+    ambiguousPick: "此处有多段轨迹重合。请先在曲线上定位到目标时间，再点选轨迹。",
     missing: count => `${count} 条轨迹没有有效高度，已降级为贴地显示。`,
     cesiumError: "无法下载 Cesium，请检查网络连接。",
     terrainRetry: "重试",
@@ -22,6 +23,7 @@
     terrainLoading: "Loading online DEM terrain…",
     terrainError: "Terrain is unavailable; ground elevation is temporarily flat. Retry to reconnect.",
     waiting: "Waiting for GPS data",
+    ambiguousPick: "Overlapping passes. Select the intended time on the chart, then pick the track again.",
     missing: count => `${count} track(s) have no usable altitude and are shown on the ground.`,
     cesiumError: "Cesium could not be downloaded. Check the network connection.",
     terrainRetry: "Retry",
@@ -180,7 +182,7 @@
         const trackId = `track-${track.id}-${chunkIndex}`;
         nextEntityIds.add(trackId);
         const key = JSON.stringify([ground, track.color, points]);
-        if (trackRenderKeys.get(trackId) === key) return;
+        if (trackRenderKeys.get(trackId)?.key === key) return;
         geometryChanged = true;
         const degrees = points.flatMap((point, index) =>
           [point[0], point[1], displayHeight(point, track, index)]);
@@ -201,7 +203,9 @@
           entity.polyline.clampToGround = ground;
           entity.polyline.material = color;
         }
-        trackRenderKeys.set(trackId, key);
+        // Keep the exact vertices drawn: offline deduplication and live block
+        // boundaries cannot be reconstructed by slicing the raw track on click.
+        trackRenderKeys.set(trackId, { key, entity, trackId: track.id, points, positions, ground });
       };
       if (track.isLive) {
         // Chunk by stable display indices, with one shared endpoint. Rebuild
@@ -800,6 +804,9 @@
 
   function setCursor(point, transitionMs = 0) {
     if (!viewer) return;
+    // Repainting an old cursor after a scene change must not make it a new
+    // time reference for another file that reused this track ID.
+    if (point && point !== cursorPoint) point = { ...point, pickRevision: sceneState.sceneRevision };
     cursorPoint = point;
     clearCompareCursorEntities();
     if (!point || (sceneState.tracks || []).some(track => track.id === point.trackId && track.isVisible === false)) {
@@ -846,7 +853,11 @@
   function setCursors(points) {
     if (!viewer) return;
     if (chaseVehicle) releaseChaseCamera();
-    compareCursorPoints = Array.isArray(points) ? points : [];
+    // Redrawing existing cursors must not make an old selection current.
+    if (points !== compareCursorPoints) {
+      compareCursorPoints = Array.isArray(points)
+        ? points.map(point => ({ ...point, pickRevision: sceneState.sceneRevision })) : [];
+    }
     cursorPoint = undefined;
     clearVehicleCursor();
     const keep = new Set();
@@ -1081,6 +1092,78 @@
     post("status", message);
   }
 
+  function nearestChunkSample(chunk, position) {
+    const { points, positions, ground, trackId } = chunk;
+    let offset, maxSpan = Infinity;
+    if (ground) {
+      const ray = viewer.camera.getPickRay(position);
+      const world = ray && viewer.scene.globe.pick(ray, viewer.scene);
+      if (!world) return;
+      const hit = Cesium.Cartographic.fromCartesian(world);
+      if (!hit) return;
+      const longitude = Cesium.Math.toDegrees(hit.longitude);
+      const latitude = Cesium.Math.toDegrees(hit.latitude);
+      const scale = Math.cos(hit.latitude);
+      // Do not connect wrapped points across the far side of the globe.
+      maxSpan = 180 * scale;
+      offset = i => {
+        const delta = points[i][0] - longitude;
+        return { x: (delta - 360 * Math.round(delta / 360)) * scale, y: points[i][1] - latitude };
+      };
+    } else {
+      // The terrain behind a raised line can be far away in an oblique view.
+      offset = i => {
+        const p = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, positions[i]);
+        if (!Number.isFinite(p?.x) || !Number.isFinite(p?.y)) return;
+        return { x: p.x - position.x, y: p.y - position.y };
+      };
+    }
+
+    // Resolve the closest segment first. A vertex of another pass may be closer
+    // than either endpoint of a long segment. Only return a real source index.
+    const matches = (cursorPoint ? [cursorPoint] : compareCursorPoints).filter(point =>
+      point.trackId === trackId && point.pickRevision === sceneState.sceneRevision);
+    const cursor = matches.length === 1 ? matches[0].sampleIndex : undefined;
+    let nearest, best = Infinity, bestTime = Infinity, clipped = false, ambiguous = false;
+    function consider(index, distance) {
+      // Truly overlapping passes within one entity have no distinct pick ID.
+      // Prefer temporal continuity only for ties, and only on this track.
+      const time = Number.isFinite(cursor) ? Math.abs(index - cursor) : Infinity;
+      const tied = Math.abs(distance - best) <= 1e-12;
+      if (distance < best - 1e-12 || (tied && time < bestTime)) {
+        nearest = index;
+        best = distance;
+        bestTime = time;
+        ambiguous = false;
+      } else if (tied && index !== nearest && time === bestTime) {
+        ambiguous = true;
+      }
+    }
+
+    let a = offset(0);
+    for (let i = 1; i < points.length; i++) {
+      const b = offset(i);
+      // A clipped segment can still have one selectable endpoint. Never
+      // connect across an unprojectable vertex.
+      if (!a || !b) clipped = true;
+      const start = a || b, end = b || a;
+      if (start && Math.abs(end.x - start.x) <= maxSpan) {
+        const dx = end.x - start.x, dy = end.y - start.y;
+        const length2 = dx * dx + dy * dy;
+        const t = length2 ? Math.max(0, Math.min(1, -(start.x * dx + start.y * dy) / length2)) : 0;
+        const distance = Math.hypot(start.x + t * dx, start.y + t * dy);
+        consider(points[!a || t > 0.5 ? i : i - 1][3], distance);
+        // A vertical segment can project to one pixel with two real samples.
+        if (a && b && length2 === 0) consider(points[i][3], distance);
+      }
+      a = b;
+    }
+    // With incomplete screen geometry the picked part may be missing.
+    // Allow the 3px line and pick aperture, not a jump to a distant pass.
+    if (clipped && best > 4) return;
+    return ambiguous ? null : nearest;
+  }
+
   function handleSceneClick(movement) {
       if (followPanDragged) { followPanDragged = false; return; }
       const picked = viewer.scene.pick(movement.position);
@@ -1093,33 +1176,31 @@
       }
       if (typeof entityId !== "string" || !entityId.startsWith("track-")) return;
 
-      const trackId = Number(entityId.split("-")[1]);
+      const chunk = trackRenderKeys.get(entityId);
+      if (!chunk || chunk.entity !== picked.id || viewer.entities.getById(entityId) !== picked.id) return;
+      if (picked.id.show === false || picked.id.isShowing === false) return;
+      const { trackId } = chunk;
       const track = (sceneState.tracks || []).find(item => item.id === trackId);
-      if (!track || track.isVisible === false || !track.points || !track.points.length) return;
+      if (!track || track.isVisible === false || !track.points?.length) return;
 
-      const ray = viewer.camera.getPickRay(movement.position);
-      const world = ray && viewer.scene.globe.pick(ray, viewer.scene);
-      if (!world) return;
-      const cartographic = Cesium.Cartographic.fromCartesian(world);
-      const longitude = Cesium.Math.toDegrees(cartographic.longitude);
-      const latitude = Cesium.Math.toDegrees(cartographic.latitude);
-      const cosLatitude = Math.cos(cartographic.latitude);
-      let nearest = track.points[0];
-      let nearestDistance = Number.POSITIVE_INFINITY;
-      for (const point of track.points) {
-        const dx = (point[0] - longitude) * cosLatitude;
-        const dy = point[1] - latitude;
-        const distance = dx * dx + dy * dy;
-        if (distance < nearestDistance) {
-          nearestDistance = distance;
-          nearest = point;
+      const sampleIndex = nearestChunkSample(chunk, movement.position);
+      if (sampleIndex === null) {
+        // Selection can also place a gate. Do not guess a pass or overwrite
+        // an existing warning with a persistent full-screen message.
+        if (!notice.textContent) {
+          setNotice(text.ambiguousPick, true);
+          setTimeout(() => {
+            if (notice.textContent === text.ambiguousPick) setNotice("");
+          }, 3500);
         }
+        return;
       }
+      if (!Number.isSafeInteger(sampleIndex) || sampleIndex < 0) return;
       window.chrome.webview.postMessage({
         type: "sampleSelected",
         trackId,
         sceneRevision: sceneState.sceneRevision,
-        sampleIndex: Math.round(nearest[3])
+        sampleIndex
       });
   }
 })();

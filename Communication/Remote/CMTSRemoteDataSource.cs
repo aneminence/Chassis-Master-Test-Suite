@@ -22,6 +22,11 @@ public sealed class CMTSRemoteDataSource : IDataSource
     private long _lost;
     private long _outOfOrder;
     private long? _lastSeq;
+    private static long _distanceSegmentSequence;
+    private long _distanceSegment;
+    private long? _distanceHighWater;
+    private bool _startsNewDistanceSegment;
+    private bool _firstAfterConnect;
 
     private DataSourceState _state = DataSourceState.Disconnected;
     private int _started;
@@ -336,6 +341,7 @@ public sealed class CMTSRemoteDataSource : IDataSource
                 UpdateRecordState(ack.RecordState!);
 
             _lastError = null;
+            BeginSequenceWindow();
             SetState(DataSourceState.Connected);
 
             var subId = Guid.NewGuid().ToString("N");
@@ -351,6 +357,7 @@ public sealed class CMTSRemoteDataSource : IDataSource
                 _deviceId);
             await SendTextAsync(subJson, ct).ConfigureAwait(false);
 
+            BeginDistanceSegment();
             await ReceiveLoopAsync(ct).ConfigureAwait(false);
         }
         finally
@@ -415,7 +422,7 @@ public sealed class CMTSRemoteDataSource : IDataSource
         return Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
     }
 
-    private void HandleIncoming(string json)
+    internal void HandleIncoming(string json)
     {
         Interlocked.Increment(ref _received);
 
@@ -463,16 +470,24 @@ public sealed class CMTSRemoteDataSource : IDataSource
         var info = CMTSRemoteParser.ParseStreamReset(env.Payload);
         // nextSeq is informational (Android continues process-level seq); do not rewind _lastSeq.
         _ = info;
+        BeginDistanceSegment();
         LiveCurveResetRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void BeginDistanceSegment()
+    {
+        _distanceSegment = Interlocked.Increment(ref _distanceSegmentSequence);
+        _distanceHighWater = null;
+        _startsNewDistanceSegment = true;
     }
 
     private void HandleSample(CMTSRemoteParser.Envelope env)
     {
-        var mapped = CMTSRemoteParser.TryMapSample(env, _deviceId);
+        var mapped = CMTSRemoteParser.TryMapSample(env, _deviceId, _startsNewDistanceSegment, _distanceSegment);
         if (mapped.Sample is null)
             return;
 
-        TrackSequence(mapped.Seq);
+        mapped.Sample.NetworkGapBefore = TrackSequence(mapped.Seq);
         Interlocked.Increment(ref _valid);
 
         if (!string.IsNullOrWhiteSpace(mapped.Sample.VehicleId))
@@ -494,7 +509,26 @@ public sealed class CMTSRemoteDataSource : IDataSource
 
         RegisterSeenChannels(mapped.Sample.Channels.Keys);
 
-        _dataBus.TryPublish(mapped.Sample);
+        var distanceMode = SampleEnricher.RemoteDistanceMode(mapped.Sample);
+        // Carry an observed invalid span into the next valid generation even
+        // when every invalid frame is evicted from the consumer queue.
+        if (distanceMode == SampleEnricher.RemoteDistanceInvalidObservation && !_startsNewDistanceSegment)
+            BeginDistanceSegment();
+        else if (distanceMode != SampleEnricher.RemoteDistanceInvalidObservation)
+        {
+            // Recording runs before display enrichment. Mark every late row without
+            // resetting the segment, so a second late row cannot restart integration.
+            if (mapped.Sample.Timestamp < _distanceHighWater)
+            {
+                if (mapped.Sample.Channels is Dictionary<string, double> channels)
+                    channels[SampleEnricher.RemoteDistanceColumn] = SampleEnricher.RemoteDistanceInvalidObservation;
+            }
+            else
+                _distanceHighWater = mapped.Sample.Timestamp;
+        }
+
+        if (_dataBus.TryPublish(mapped.Sample) && distanceMode == SampleEnricher.RemoteDistanceNewSegment)
+            _startsNewDistanceSegment = false;
     }
 
     private void HandleDeviceStatus(CMTSRemoteParser.Envelope env)
@@ -562,18 +596,24 @@ public sealed class CMTSRemoteDataSource : IDataSource
         }
     }
 
-    private void TrackSequence(ulong seq)
-    {
-        var asLong = unchecked((long)seq);
-        var prev = _lastSeq;
-        _lastSeq = asLong;
-        if (prev is null)
-            return;
+    // The handshake validates the device identity. A forward sequence
+    // continues the previous stream, a rollback starts a new baseline.
+    internal void BeginSequenceWindow() => _firstAfterConnect = true;
 
-        if (asLong > prev.Value + 1)
-            Interlocked.Add(ref _lost, asLong - prev.Value - 1);
-        else if (asLong < prev.Value)
+    private long TrackSequence(ulong seq)
+    {
+        // The parser stores the wire sequence's bits in signed VehicleSample.Sequence.
+        // Compare as unsigned instead of overflowing signed +1 at the boundary.
+        ulong? high = unchecked((ulong?)_lastSeq);
+        if (_firstAfterConnect && high.HasValue && seq < high.Value) high = null;
+        _firstAfterConnect = false;
+        var gap = RecordingGap.Observe(ref high, seq, out var late);
+        _lastSeq = unchecked((long?)high);
+        if (gap > 0)
+            Interlocked.Exchange(ref _lost, RecordingGap.Add(Interlocked.Read(ref _lost), gap));
+        if (late)
             Interlocked.Increment(ref _outOfOrder);
+        return gap;
     }
 
     private void UpdateRecordState(string state)

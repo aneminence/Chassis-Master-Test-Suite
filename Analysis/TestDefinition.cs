@@ -7,11 +7,16 @@ using Chassis_Master_Test_Suite.Core;
 /// </summary>
 public sealed class TestDefinition
 {
+    private readonly double? _hysteresis;
+
     public TestType Type { get; init; }
 
     public ThresholdCondition Start { get; init; } = null!;
 
     public ThresholdCondition End { get; init; } = null!;
+
+    /// <summary>Unit captured at configuration for a custom threshold channel.</summary>
+    public string? CustomTriggerUnit { get; init; }
 
     /// <summary>
     /// 可选：最长允许时长（秒）。超过则 Pass=false；未设置则完成即 Pass。
@@ -20,8 +25,14 @@ public sealed class TestDefinition
 
     /// <summary>
     /// 穿越迟滞（通道单位，速度为 km/h）。用于跑完后重新布防，避免抖动重复切段。
+    /// 速度默认使用 0.5 km/h，其他通道默认在起点阈值重新布防。
     /// </summary>
-    public double Hysteresis { get; init; } = 0.5;
+    public double Hysteresis
+    {
+        get => _hysteresis ?? (string.Equals(Start?.ChannelId ?? ChannelIds.Velocity,
+            ChannelIds.Velocity, StringComparison.OrdinalIgnoreCase) ? 0.5 : 0);
+        init => _hysteresis = value;
+    }
 
     public static TestDefinition Accel(double startKph = 0, double endKph = 100) =>
         new()
@@ -62,12 +73,14 @@ public sealed class TestDefinition
     public static TestDefinition CustomSpeed(
         double startKph,
         double endKph,
-        string channelId = ChannelIds.Velocity)
+        string channelId = ChannelIds.Velocity,
+        string? channelUnit = null)
     {
         var rising = endKph >= startKph;
         return new TestDefinition
         {
             Type = TestType.Custom,
+            CustomTriggerUnit = channelUnit ?? ChannelRegistry.Instance.GetUnit(channelId),
             Start = new ThresholdCondition
             {
                 ChannelId = channelId,
@@ -83,11 +96,17 @@ public sealed class TestDefinition
         };
     }
 
-    /// <summary>Gate-to-gate: thresholds unused; Start/End are placeholders.</summary>
-    public static TestDefinition Gate() =>
+    // Capture the filters once so scoring and later CSV export use the same values.
+    public double? GateEntryMinKph { get; init; }
+    public double? GateEntryMaxKph { get; init; }
+
+    /// <summary>Gate-to-gate: Start/End threshold objects are placeholders, not entry filters.</summary>
+    public static TestDefinition Gate(double? minSpeedKph = null, double? maxSpeedKph = null) =>
         new()
         {
             Type = TestType.Gate,
+            GateEntryMinKph = minSpeedKph,
+            GateEntryMaxKph = maxSpeedKph,
             Start = new ThresholdCondition
             {
                 ChannelId = ChannelIds.Velocity,

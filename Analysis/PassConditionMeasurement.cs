@@ -21,6 +21,8 @@ public sealed class PassConditionMeasurement
     /// <summary>True when Value is present and within [Min, Max].</summary>
     public bool InRange { get; init; }
 
+    public string Failure { get; init; } = "";
+
     /// <summary>Column / chip header, e.g. velocity@Gate 2.</summary>
     public string Header =>
         string.IsNullOrWhiteSpace(GateName)

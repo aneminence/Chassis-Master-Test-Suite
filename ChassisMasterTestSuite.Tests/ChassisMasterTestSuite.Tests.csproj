@@ -27,8 +27,11 @@
        Keep in sync with main tree; do not edit copies. -->
   <ItemGroup>
     <Compile Include="..\Core\ChannelIds.cs" Link="Linked\Core\ChannelIds.cs" />
+    <Compile Include="..\Core\ChannelEvidence.cs" Link="Linked\Core\ChannelEvidence.cs" />
     <Compile Include="..\Core\ChannelInfo.cs" Link="Linked\Core\ChannelInfo.cs" />
     <Compile Include="..\Core\ChannelRegistry.cs" Link="Linked\Core\ChannelRegistry.cs" />
+    <Compile Include="..\Core\RecordingGap.cs" Link="Linked\Core\RecordingGap.cs" />
+    <Compile Include="..\Session\RecordingIntegrity.cs" Link="Linked\Session\RecordingIntegrity.cs" />
     <Compile Include="..\Core\DataBus.cs" Link="Linked\Core\DataBus.cs" />
     <Compile Include="..\Core\ElapsedTimeAxisFormat.cs" Link="Linked\Core\ElapsedTimeAxisFormat.cs" />
     <Compile Include="..\Core\PlotDownsampler.cs" Link="Linked\Core\PlotDownsampler.cs" />
@@ -50,6 +53,7 @@
     <Compile Include="..\Map\MapTileSource.cs" Link="Linked\Map\MapTileSource.cs" />
     <Compile Include="..\Map\MapTileCache.cs" Link="Linked\Map\MapTileCache.cs" />
     <Compile Include="..\Controls\TrackProjection.cs" Link="Linked\Controls\TrackProjection.cs" />
+    <Compile Include="..\Controls\GatePlacement.cs" Link="Linked\Controls\GatePlacement.cs" />
     <Compile Include="..\Controls\LiveTrackGeometry.cs" Link="Linked\Controls\LiveTrackGeometry.cs" />
     <Compile Include="..\Analysis\TestType.cs" Link="Linked\Analysis\TestType.cs" />
     <Compile Include="..\Analysis\CrossingDirection.cs" Link="Linked\Analysis\CrossingDirection.cs" />
@@ -87,6 +91,10 @@
     <Compile Include="..\Analysis\MathsChannelDefinition.cs" Link="Linked\Analysis\MathsChannelDefinition.cs" />
     <Compile Include="..\Analysis\MathsExpression.cs" Link="Linked\Analysis\MathsExpression.cs" />
     <Compile Include="..\Analysis\TestResultsCsvExporter.cs" Link="Linked\Analysis\TestResultsCsvExporter.cs" />
+    <Compile Include="..\Communication\IDataSource.cs" Link="Linked\Communication\IDataSource.cs" />
+    <Compile Include="..\Communication\DataSourceState.cs" Link="Linked\Communication\DataSourceState.cs" />
+    <Compile Include="..\Communication\DataSourceStats.cs" Link="Linked\Communication\DataSourceStats.cs" />
+    <Compile Include="..\Communication\Remote\CMTSRemoteDataSource.cs" Link="Linked\Communication\Remote\CMTSRemoteDataSource.cs" />
     <Compile Include="..\Communication\UdpPacket.cs" Link="Linked\Communication\UdpPacket.cs" />
     <Compile Include="..\Communication\UdpPacketSerializer.cs" Link="Linked\Communication\UdpPacketSerializer.cs" />
     <Compile Include="..\Communication\GSpot\GSpotParser.cs" Link="Linked\Communication\GSpot\GSpotParser.cs" />

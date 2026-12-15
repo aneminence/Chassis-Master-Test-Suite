@@ -104,6 +104,9 @@ public sealed class VboRecorder : IDisposable, IAsyncDisposable
     /// "经过时间"以此为原点，避免 DateTime 来回转换引入误差。
     /// </summary>
     private long _firstTimestampMilliseconds;
+    private string? _previousVehicleId;
+    private long? _previousRemoteDistanceSegment;
+    private bool _havePreviousVehicle;
 
     private readonly SessionMetadata _session;
     private readonly string[] _extraColumns;
@@ -116,10 +119,12 @@ public sealed class VboRecorder : IDisposable, IAsyncDisposable
     // RecordingSession reserves a unique name with FileMode.CreateNew. Keep
     // that handle open so another process cannot claim it before we write.
     internal VboRecorder(string filePath, SessionMetadata? session, Stream? reservedStream,
-        string[]? extraColumns = null, DateTimeOffset? captureOrigin = null)
+        string[]? extraColumns = null, DateTimeOffset? captureOrigin = null, int capacity = 10000)
     {
         FilePath = filePath;
-        _extraColumns = extraColumns ?? Array.Empty<string>();
+        _extraColumns = (extraColumns ?? Array.Empty<string>())
+            .Append(SampleEnricher.RemoteDistanceColumn)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         _captureOrigin = captureOrigin;
         _session = session ?? SessionMetadata.Current.Clone();
 
@@ -151,7 +156,7 @@ public sealed class VboRecorder : IDisposable, IAsyncDisposable
         _flushStopwatch.Start();
 
         _channel = Channel.CreateBounded<VehicleSample>(
-            new BoundedChannelOptions(10000)
+            new BoundedChannelOptions(capacity)
             {
                 FullMode = BoundedChannelFullMode.Wait,
                 SingleWriter = false,
@@ -194,7 +199,7 @@ public sealed class VboRecorder : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// 已经写入磁盘的数据行数。
+    /// 已交给 StreamWriter 的行数；不代表成功落盘，须另核 Completion。
     /// </summary>
     public long RowCount => Interlocked.Read(ref _rowCount);
 
@@ -416,12 +421,25 @@ _writer.WriteLine();
                 "F6",
                 CultureInfo.InvariantCulture));
 
+        // A one-stream file can be started before the source is selected. Keep
+        // provenance per row and decline to bridge a focus/device switch.
+        var remoteMode = SampleEnricher.RemoteDistanceMode(sample);
+        if (remoteMode == SampleEnricher.RemoteDistanceContinuous &&
+            _havePreviousVehicle &&
+            (!string.Equals(_previousVehicleId, sample.VehicleId, StringComparison.Ordinal) ||
+                _previousRemoteDistanceSegment != sample.RemoteDistanceSegment))
+            remoteMode = SampleEnricher.RemoteDistanceNewSegment;
+        _previousVehicleId = sample.VehicleId;
+        _previousRemoteDistanceSegment = sample.RemoteDistanceSegment;
+        _havePreviousVehicle = true;
+
         if (_extraColumns.Length > 0)
         {
             var row = new StringBuilder(line);
             foreach (var column in _extraColumns)
             {
-                var value = sample.Channels.TryGetValue(column, out var v) ? v : double.NaN;
+                var value = column.Equals(SampleEnricher.RemoteDistanceColumn, StringComparison.OrdinalIgnoreCase)
+                    ? remoteMode : sample.Channels.TryGetValue(column, out var v) ? v : double.NaN;
                 if (column.Equals("X_Accel", StringComparison.OrdinalIgnoreCase) ||
                     column.Equals("Y_Accel", StringComparison.OrdinalIgnoreCase))
                     value /= StandardGravity;

@@ -185,7 +185,8 @@ public sealed class ChannelRegistry
     {
         var ids = columnNames
             .Where(n => !string.IsNullOrWhiteSpace(n))
-            .Where(n => !VehicleHeadingResolver.IsInternalChannel(n))
+            .Where(n => !VehicleHeadingResolver.IsInternalChannel(n) &&
+                !string.Equals(n, SampleEnricher.RemoteDistanceColumn, StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 

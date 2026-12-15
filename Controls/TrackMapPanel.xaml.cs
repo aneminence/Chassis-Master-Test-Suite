@@ -1677,6 +1677,29 @@ public partial class TrackMapPanel : UserControl
         StatusGate("All gates deleted");
     }
 
+    internal static string GateLabel(GateDefinition g) =>
+        g.HasHeading ? g.Name : $"[{Loc.T("Map.ReviewGate")}] {g.Name}";
+
+    private void GateHeadingButton_Click(object sender, RoutedEventArgs e)
+    {
+        var gate = GateStore.Instance.Selected;
+        if (gate is null) return;
+        var title = $"{Loc.T("Map.GateHeading")} · {gate.Name}";
+        var prompt = Loc.T("Map.GateHeadingPrompt");
+        var text = PromptText(title, prompt,
+            gate.HeadingDeg?.ToString("R", System.Globalization.CultureInfo.InvariantCulture) ?? "");
+        if (text is null) return;
+        const System.Globalization.NumberStyles style = System.Globalization.NumberStyles.Float;
+        if ((!double.TryParse(text, style, System.Globalization.CultureInfo.InvariantCulture, out var h) &&
+             !double.TryParse(text, style, System.Globalization.CultureInfo.CurrentCulture, out h)) ||
+            h is < -360 or > 360 || !GateStore.Instance.SetHeading(gate.Id, h))
+        {
+            StatusGate(prompt);
+            return;
+        }
+        StatusGate($"{gate.Name} · {h:0.###}°");
+    }
+
     private void RenameGateButton_Click(object sender, RoutedEventArgs e)
     {
         var gate = GateStore.Instance.Selected;
@@ -1953,6 +1976,12 @@ public partial class TrackMapPanel : UserControl
         }
         if (GateCombo is not null)
             GateCombo.ToolTip = Loc.T("Map.SelectGate");
+        if (GateHeadingButton is not null)
+        {
+            RefreshGateCombo();
+            RefreshGateColorLegend();
+            PushGatesTo3D();
+        }
         if (GateWidthLabel is not null)
             GateWidthLabel.Text = Loc.T("Map.Width");
         if (GateWidthBox is not null)
@@ -2089,7 +2118,7 @@ public partial class TrackMapPanel : UserControl
             GateCombo.Items.Clear();
             foreach (var g in GateStore.Instance.Gates)
             {
-                var item = new GateComboItem(g.Id, g.Name);
+                var item = new GateComboItem(g.Id, GateLabel(g));
                 GateCombo.Items.Add(item);
                 if (selected == g.Id)
                     GateCombo.SelectedItem = item;
@@ -2109,6 +2138,10 @@ public partial class TrackMapPanel : UserControl
         if (GateWidthBox is null)
             return;
         var g = GateStore.Instance.Selected;
+        GateHeadingButton.IsEnabled = g is not null;
+        GateHeadingButton.Content = Loc.T("Map.GateHeading") + (g is null ? "" :
+            g.HasHeading ? $" {g.HeadingDeg:0.##}°" : " ?");
+        GateHeadingButton.ToolTip = Loc.T(g is { HasHeading: false } ? "Map.ReviewHint" : "Map.GateHeadingPrompt");
         GateWidthBox.Text = g is null
             ? "20"
             : g.WidthMeters.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
@@ -2187,7 +2220,14 @@ public partial class TrackMapPanel : UserControl
         var width = GridOverlay.ActualWidth;
         var limits = _wpfPlot.Plot.Axes.GetLimits();
         var metersPerPixelX = width > 1 ? (limits.Right - limits.Left) / width : 1;
-        var index = FindNearestSample(coordinates.X, coordinates.Y, metersPerPixelX * HoverPickPixels * 2);
+        var index = GatePlacement.Pick(_samples, _sampleTrackIndex, _selectedTrackSourceIndex,
+            _projection, coordinates.X, coordinates.Y, metersPerPixelX * HoverPickPixels * 2);
+        if (index == GatePlacement.Ambiguous)
+        {
+            StatusGate(Loc.T("Map.GateOverlap"));
+            e.Handled = true;
+            return true;
+        }
         double lat, lon;
         double? heading = null;
         if (index >= 0)
@@ -2195,7 +2235,7 @@ public partial class TrackMapPanel : UserControl
             var sample = _samples[index];
             lat = sample.Latitude;
             lon = sample.Longitude;
-            heading = EstimateHeadingDegAt(index);
+            heading = GatePlacement.EstimateHeading(_samples, index, _sampleTrackIndex);
         }
         else
         {
@@ -2207,7 +2247,7 @@ public partial class TrackMapPanel : UserControl
                 System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture,
                 out var parsedW) || double.TryParse(GateWidthBox?.Text?.Trim(), out parsedW))
-            widthM = Math.Max(0.5, parsedW);
+            widthM = double.IsFinite(parsedW) ? Math.Max(0.5, parsedW) : 20;
 
         var gate = new GateDefinition
         {
@@ -2219,7 +2259,7 @@ public partial class TrackMapPanel : UserControl
         };
         GateStore.Instance.Add(gate);
         _gatePlaceMode = GatePlaceMode.None;
-        StatusGate($"{gate.Name} @ {lat:F6},{lon:F6}  W={widthM:0.##}m");
+        StatusGate(!gate.HasHeading ? Loc.T("Map.ReviewHint") : $"{gate.Name} @ {lat:F6},{lon:F6}  W={widthM:0.##}m");
         e.Handled = true;
         return true;
     }
@@ -2244,7 +2284,7 @@ public partial class TrackMapPanel : UserControl
         foreach (var g in GateStore.Instance.Gates)
         {
             if (!g.IsValid) continue;
-            var (lat0, lon0, lat1, lon1) = GateCrossing.GetGateEndpointsLatLon(EnsureHeading(g));
+            var (lat0, lon0, lat1, lon1) = GateCrossing.GetGateEndpointsLatLon(g);
             var (x0, y0) = _projection.ToMeters(lat0, lon0);
             var (x1, y1) = _projection.ToMeters(lat1, lon1);
             var d2 = DistancePointToSegmentSq(coordinates.X, coordinates.Y, x0, y0, x1, y1);
@@ -2259,47 +2299,10 @@ public partial class TrackMapPanel : UserControl
             return false;
 
         GateStore.Instance.Select(bestId);
-        StatusGate($"Selected {GateStore.Instance.Selected?.Name}");
+        StatusGate(GateStore.Instance.Selected is { HasHeading: false } ? Loc.T("Map.ReviewHint")
+            : $"Selected {GateStore.Instance.Selected?.Name}");
         e.Handled = true;
         return true;
-    }
-
-    private GateDefinition EnsureHeading(GateDefinition g)
-    {
-        if (g.HeadingDeg is not null)
-            return g;
-        // Fallback east-west gate (heading north) for drawing when unknown.
-        return new GateDefinition
-        {
-            Id = g.Id,
-            Name = g.Name,
-            Latitude = g.Latitude,
-            Longitude = g.Longitude,
-            WidthMeters = g.WidthMeters,
-            HeadingDeg = 0,
-            ColorHex = g.ColorHex
-        };
-    }
-
-    private double? EstimateHeadingDegAt(int index)
-    {
-        if (_projection is null || _samples.Count < 2)
-            return null;
-        var i0 = Math.Max(0, index - 3);
-        var i1 = Math.Min(_samples.Count - 1, index + 3);
-        if (i1 <= i0) return null;
-        var a = _samples[i0];
-        var b = _samples[i1];
-        if (!TrackProjection.IsValidGps(a) || !TrackProjection.IsValidGps(b))
-            return null;
-        var (x0, y0) = _projection.ToMeters(a.Latitude, a.Longitude);
-        var (x1, y1) = _projection.ToMeters(b.Latitude, b.Longitude);
-        var dx = x1 - x0;
-        var dy = y1 - y0;
-        if (Math.Abs(dx) < 1e-6 && Math.Abs(dy) < 1e-6)
-            return null;
-        // Atan2(east, north) -> heading deg
-        return Math.Atan2(dx, dy) * 180.0 / Math.PI;
     }
 
     private static double DistancePointToSegmentSq(
@@ -2358,7 +2361,7 @@ public partial class TrackMapPanel : UserControl
             };
             var label = new TextBlock
             {
-                Text = g.Name,
+                Text = GateLabel(g),
                 Foreground = ThemeBrushes.TextBright(),
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -2393,8 +2396,7 @@ public partial class TrackMapPanel : UserControl
         foreach (var g in GateStore.Instance.Gates)
         {
             if (!g.IsValid) continue;
-            var draw = EnsureHeading(g);
-            var (lat0, lon0, lat1, lon1) = GateCrossing.GetGateEndpointsLatLon(draw);
+            var (lat0, lon0, lat1, lon1) = GateCrossing.GetGateEndpointsLatLon(g);
             var (x0, y0) = _projection.ToMeters(lat0, lon0);
             var (x1, y1) = _projection.ToMeters(lat1, lon1);
             var xs = new[] { x0, x1 };
@@ -2435,15 +2437,14 @@ public partial class TrackMapPanel : UserControl
         {
             if (!g.IsValid)
                 continue;
-            var draw = EnsureHeading(g);
-            var (lat0, lon0, lat1, lon1) = GateCrossing.GetGateEndpointsLatLon(draw);
+            var (lat0, lon0, lat1, lon1) = GateCrossing.GetGateEndpointsLatLon(g);
             // The live renderer resolves recorded heights against its current line;
             // the hidden 2D snapshot can belong to an earlier segment.
             var alt = _live3DTracks is null ? ResolveGateAltitudeMeters(g.Latitude, g.Longitude) : 0;
             var color = string.IsNullOrWhiteSpace(g.ColorHex) ? "#3FBF6F" : g.ColorHex;
             dtos.Add(new TrackMap3DController.GateDto(
                 g.Id.ToString("N"),
-                g.Name,
+                GateLabel(g),
                 color,
                 lat0, lon0, alt,
                 lat1, lon1, alt,
@@ -2499,9 +2500,9 @@ public partial class TrackMapPanel : UserControl
                 System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture,
                 out var parsedW) || double.TryParse(GateWidthBox?.Text?.Trim(), out parsedW))
-            widthM = Math.Max(0.5, parsedW);
+            widthM = double.IsFinite(parsedW) ? Math.Max(0.5, parsedW) : 20;
 
-        double? heading = EstimateHeadingDegInList(trackSamples, sampleIndex);
+        double? heading = GatePlacement.EstimateHeading(trackSamples, sampleIndex);
         var gate = new GateDefinition
         {
             Name = "",
@@ -2512,28 +2513,7 @@ public partial class TrackMapPanel : UserControl
         };
         GateStore.Instance.Add(gate);
         _gatePlaceMode = GatePlaceMode.None;
-        StatusGate($"{gate.Name} @ {sample.Latitude:F6},{sample.Longitude:F6}  W={widthM:0.##}m");
-    }
-
-    private static double? EstimateHeadingDegInList(IReadOnlyList<VehicleSample> samples, int index)
-    {
-        if (samples.Count < 2)
-            return null;
-        var i0 = Math.Max(0, index - 3);
-        var i1 = Math.Min(samples.Count - 1, index + 3);
-        if (i1 <= i0)
-            return null;
-        var a = samples[i0];
-        var b = samples[i1];
-        if (!TrackProjection.IsValidGps(a) || !TrackProjection.IsValidGps(b))
-            return null;
-        // Approximate local ENU heading without projection (small baseline).
-        var mPerLon = 111320.0 * Math.Cos(a.Latitude * Math.PI / 180.0);
-        var dx = (b.Longitude - a.Longitude) * mPerLon;
-        var dy = (b.Latitude - a.Latitude) * 111320.0;
-        if (Math.Abs(dx) < 1e-6 && Math.Abs(dy) < 1e-6)
-            return null;
-        return Math.Atan2(dx, dy) * 180.0 / Math.PI;
+        StatusGate(!gate.HasHeading ? Loc.T("Map.ReviewHint") : $"{gate.Name} @ {sample.Latitude:F6},{sample.Longitude:F6}  W={widthM:0.##}m");
     }
 
     private int FindNearestSample(

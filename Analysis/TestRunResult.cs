@@ -19,6 +19,9 @@ public sealed class TestRunResult
 
     public long EndTimestampMs { get; init; }
 
+    /// <summary>Time of invalidating input; non-null means EndTimestampMs is the last observed sample, not an end crossing.</summary>
+    public long? InterruptedAtTimestampMs { get; init; }
+
     /// <summary>Duration in seconds.</summary>
     public double DurationSeconds { get; init; }
 
@@ -57,6 +60,9 @@ public sealed class TestRunResult
 
     public int EndSampleIndex { get; init; }
 
+    // A later sample may confirm a gate crossing. Keep the measured time/index unchanged.
+    internal int? CompletionSampleIndex { get; init; }
+
     public TestRunResult WithRunNumber(int runNumber) => new()
     {
         RunNumber = runNumber,
@@ -65,6 +71,7 @@ public sealed class TestRunResult
         SourceFileId = SourceFileId,
         StartTimestampMs = StartTimestampMs,
         EndTimestampMs = EndTimestampMs,
+        InterruptedAtTimestampMs = InterruptedAtTimestampMs,
         DurationSeconds = DurationSeconds,
         StartSpeedKph = StartSpeedKph,
         EndSpeedKph = EndSpeedKph,
@@ -76,6 +83,7 @@ public sealed class TestRunResult
         PassMeasurements = PassMeasurements,
         SectorTimes = SectorTimes,
         StartSampleIndex = StartSampleIndex,
+        CompletionSampleIndex = CompletionSampleIndex,
         EndSampleIndex = EndSampleIndex
     };
 }

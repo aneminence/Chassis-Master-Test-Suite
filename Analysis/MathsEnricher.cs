@@ -36,17 +36,20 @@ public static class MathsEnricher
 
         foreach (var def in definitions)
         {
+            bool missing = false;
             double Resolve(string name)
             {
+                if (!ChannelEvidence.TryRead(channels, name, out _))
+                    missing = true;
                 if (channels.TryGetValue(name, out var v))
                     return v;
                 return sample.GetChannel(name);
             }
 
-            if (MathsExpression.TryEvaluate(def.Expression, Resolve, out var value, out _))
-                channels[def.Id] = value;
-            else
-                channels[def.Id] = 0;
+            bool ok = MathsExpression.TryEvaluate(def.Expression, Resolve, out var value, out _);
+            channels[def.Id] = ok ? value : 0; // retain the legacy display value
+            if (!ok || missing || !double.IsFinite(value))
+                channels[ChannelIds.MissingSourceValueKey(def.Id)] = 1;
         }
 
         return new VehicleSample

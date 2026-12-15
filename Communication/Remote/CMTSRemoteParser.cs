@@ -173,6 +173,8 @@ public static class CMTSRemoteParser
     /// </summary>
     public static bool IsCurvesAvailableKey(string? channelId)
     {
+        if (string.Equals(channelId, SampleEnricher.RemoteDistanceColumn, StringComparison.OrdinalIgnoreCase))
+            return false;
         if (string.IsNullOrWhiteSpace(channelId))
             return false;
         if (channelId.StartsWith("phone.", StringComparison.OrdinalIgnoreCase))
@@ -373,7 +375,9 @@ public static class CMTSRemoteParser
     /// </summary>
     public static SampleParseResult TryMapSample(
         Envelope env,
-        string? fallbackDeviceId = null)
+        string? fallbackDeviceId = null,
+        bool startsNewDistanceSegment = false,
+        long? distanceSegment = null)
     {
         var payload = env.Payload;
         if (payload.ValueKind != JsonValueKind.Object)
@@ -448,9 +452,19 @@ public static class CMTSRemoteParser
         // Pass-through numeric extras (Android phone.*/vehicle.* when present on wire).
         CollectExtraChannels(payload, channels);
 
+        // Receiver-origin marker: do not infer freshness from changing coordinates.
+        // In v1 the remote's speed accompanies GNSS; explicit NoFix breaks mileage
+        // continuity, while legacy frames without this valid flag can use finite speed.
+        channels[SampleEnricher.RemoteDistanceColumn] =
+            (valid.TryGetValue("gnss", out var gnssValid) && !gnssValid) ||
+            speed is not (>= 0 and <= 400)
+                ? SampleEnricher.RemoteDistanceInvalidObservation
+                : startsNewDistanceSegment ? SampleEnricher.RemoteDistanceNewSegment : SampleEnricher.RemoteDistanceContinuous;
+
         var sample = new VehicleSample
         {
             Timestamp = measureTimeMs.Value,
+            RemoteDistanceSegment = distanceSegment,
             Sequence = unchecked((long)seq),
             SpeedKph = speed ?? double.NaN,
             LongitudinalAcceleration = ax ?? double.NaN,

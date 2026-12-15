@@ -97,8 +97,8 @@ public static class VbtsGateImporter
 
         // VBTS endpoint chord runs along the path; gate bar is drawn perpendicular
         // to HeadingDeg (travel). Use chord bearing as travel so bars cross the track.
-        var lineBearing = BearingDeg(lat1, lon1, lat2, lon2);
-        var travelHeading = NormalizeHeading(lineBearing);
+        var chord = DistanceMeters(lat1, lon1, lat2, lon2);
+        double? travelHeading = chord > 1e-6 ? BearingDeg(lat1, lon1, lat2, lon2) : null;
 
         var width = 10.0;
         if (widthStr is not null && TryParseDouble(widthStr, out var w) && w > 0.1)
@@ -106,7 +106,6 @@ public static class VbtsGateImporter
         else
         {
             // Fallback: chord length between endpoints.
-            var chord = DistanceMeters(lat1, lon1, lat2, lon2);
             if (chord > 0.1)
                 width = chord;
         }
