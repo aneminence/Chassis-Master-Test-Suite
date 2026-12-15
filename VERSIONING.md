@@ -1,5 +1,7 @@
 # CMTS 版本规范（VERSIONING）
 
+> 2026-12-15 按负责人指定将补丁号加一，项目版本 0.3.7，标签 v0.3.7，继续发布预览版。见 [发布说明](docs/releases/v0.3.7.md)。
+
 > 2026-12-08 更新：用户要求为 **0.3.6** 将版本末位加一，更新 README，推送 GitHub 并发布预览版 Release。主 `.csproj` `<Version>`、tag `v0.3.6` 与预览版 Release 对齐；继续使用 prerelease。发布说明见 docs/releases/v0.3.6.md。
 >
 > 2026-11-27 更新：用户要求为 **0.3.5** 更新 README 并发布 GitHub Release。主 `.csproj` `<Version>`、tag `v0.3.5` 与预览版 Release 对齐；继续使用 prerelease，不打本地包。发布说明见 docs/releases/v0.3.5.md。下方 0.3.1 账本为更早历史；用户当次指示优先于自动功能档递增规则。
