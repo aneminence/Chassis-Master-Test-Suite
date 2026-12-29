@@ -19,6 +19,8 @@ public sealed class AppPreferences
     /// <summary>Dark | Light | IconGold | Glass | Custom</summary>
     public string ThemeMode { get; set; } = "Dark";
 
+    public string WorkspaceMaterial { get; set; } = "GoldVein";
+
     public CustomThemeColors? CustomColors { get; set; }
 
     public MapPreferences Map { get; set; } = new();

@@ -117,32 +117,6 @@ public partial class MainWindow : Window
     private bool _layoutShowMap = true;
     private bool _layoutShowChart = true;
     private readonly WorkspaceMaximizeState _workspaceMaximize = new();
-    private GridLength? _layoutDashboardWidth;
-    private GridLength? _layoutTestResultsWidth;
-    private GridLength? _layoutMapWidth;
-    private GridLength? _layoutCurvesHeight;
-    private double _layoutDashboardMin = 280;
-    private double _layoutTestResultsMin = 260;
-    private double _layoutMapMin = 300;
-    private double _layoutCurvesMin = 240;
-    private double _layoutTopPanelsMin = 200;
-    /// <summary>
-    /// When Test Results is hidden, Map is temporarily parked in column 2 so
-    /// DashboardSplitter can resize Dashboard|Map (WPF splitters only touch neighbors).
-    /// </summary>
-    private bool _topPanelsRewiredDashMap;
-
-    private static readonly GridLength LayoutDefaultDashboardWidth =
-        new(1.2, GridUnitType.Star);
-    private static readonly GridLength LayoutDefaultTestResultsWidth =
-        new(1.0, GridUnitType.Star);
-    private static readonly GridLength LayoutDefaultMapWidth =
-        new(1.6, GridUnitType.Star);
-    private static readonly GridLength LayoutDefaultCurvesHeight =
-        new(1.0, GridUnitType.Star);
-    private static readonly GridLength LayoutDefaultTopPanelsHeight =
-        new(1.0, GridUnitType.Star);
-
     private static SolidColorBrush LayoutRegionActiveBg =>
         ThemeBrushes.Brush("LayoutActiveBackground");
     private static SolidColorBrush LayoutRegionActiveBorder =>
@@ -161,6 +135,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, bool> _fileVisibilityMemory = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<IReadOnlyList<AnnotatedTestRun>, IReadOnlyList<AnnotatedTestRun>> _visibleRunCache =
         new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<string> _singleFileColorOverrides = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _fileColorMemory =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -241,9 +216,9 @@ public partial class MainWindow : Window
     /// <summary>
     /// 中键平移 / 右键缩放进行中：跳过 RefreshPlot，避免 10 Hz Clear 把手势锁死。
     /// </summary>
-    private int _activeManualAxisGestures;
     private PlotDefinition? _manualAxisGesturePlot;
     private bool _syncingSharedX;
+    private readonly CurveGesturePreview _gesturePreview = new();
 
     /// <summary>
     /// SuspendAutoScale 时程序化改勾选，不要顺带触发 RefreshAllPlots。
@@ -297,6 +272,13 @@ public partial class MainWindow : Window
         _dataSourceSession = new DataSourceSession(_dataBus);
 
         InitializeComponent();
+        DashboardPage.Initialize(DashboardPanelControl, TestResultsPanelControl, TrackMapPanelControl, CurvesPanelBorder);
+        DashboardPage.MaximizeRequested += ToggleWorkspaceMaximize;
+        LayoutMenuRoot.SubmenuOpened += (_, _) =>
+        {
+            UndoDockItem.IsEnabled = DashboardPage.CanUndo;
+            LoadDockItem.IsEnabled = DockWorkspace.HasSavedLayout;
+        };
 
         // P0 Test Results：注入历史快照提供者（Replay / 实时缓冲）
         TestResultsPanelControl.GetSamples = GetHistorySnapshot;
@@ -395,6 +377,7 @@ public partial class MainWindow : Window
                     plot.WpfPlot.Refresh();
                 }
 
+                RefreshAllPlots(force: true);
                 SyncLayoutMapVisuals();
                 UpdateConnectionStatusUi();
                 UpdateRecordingStateUi(_recordingSession.State);
@@ -426,7 +409,7 @@ public partial class MainWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-
+        InitializeWindowCaption();
         ApplyNativeWindowStyle();
     }
 
@@ -446,8 +429,9 @@ public partial class MainWindow : Window
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
             return;
 
-        var glassEnabled = ThemeManager.CurrentMode == AppThemeMode.Glass;
-        var backdropType = glassEnabled ? 3 : 0; // Desktop Acrylic / automatic title-bar backdrop
+        bool glassEnabled = (ThemeManager.CurrentMode is AppThemeMode.Dark or AppThemeMode.Glass)
+            && ThemeManager.AllowsTransparency;
+        var backdropType = glassEnabled ? (ThemeManager.CurrentMode == AppThemeMode.Glass ? 3 : 2) : 1;
         var backdropResult = DwmSetWindowAttribute(
             hwnd,
             DwmwaSystemBackdropType,
@@ -455,6 +439,8 @@ public partial class MainWindow : Window
             Marshal.SizeOf<int>());
 
         glassEnabled &= backdropResult >= 0;
+        if (glassEnabled) Background = Brushes.Transparent;
+        else SetResourceReference(BackgroundProperty, "AppBackground");
 
         var margins = new DwmMargins
         {
@@ -463,7 +449,11 @@ public partial class MainWindow : Window
             Top = glassEnabled ? -1 : 0,
             Bottom = glassEnabled ? -1 : 0
         };
-        _ = DwmExtendFrameIntoClientArea(hwnd, ref margins);
+        if (DwmExtendFrameIntoClientArea(hwnd, ref margins) < 0)
+        {
+            glassEnabled = false;
+            SetResourceReference(BackgroundProperty, "AppBackground");
+        }
 
         if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } compositionTarget)
         {
@@ -588,9 +578,9 @@ public partial class MainWindow : Window
             case RecordingState.Stopped:
                 _elapsedTimer?.Stop();
 
-                RecordGlyphText.Text = "●";
-                RecordLabelText.Text = Loc.T("Toolbar.RecordStart");
-                RecordGlyphText.Foreground = ThemeBrushes.RecordActive();
+                RecordGlyphText.Text = "◉";
+                RecordLabelText.Text = Loc.T("Toolbar.Focus");
+                RecordGlyphText.Foreground = ThemeBrushes.Brush("TextSecondary");
 
                 StopRecordButton.IsEnabled = false;
 
@@ -600,7 +590,7 @@ public partial class MainWindow : Window
             case RecordingState.Recording:
                 RecordGlyphText.Text = "❚❚";
                 RecordLabelText.Text = Loc.T("Toolbar.RecordPause");
-                RecordGlyphText.Foreground = ThemeBrushes.Accent();
+                RecordGlyphText.Foreground = ThemeBrushes.RecordActive();
 
                 StopRecordButton.IsEnabled = true;
 
@@ -881,6 +871,9 @@ public partial class MainWindow : Window
         if (OfflineFilesPanel is null)
             return;
 
+        ActiveFileCaption.Text = (_offlineFiles.Selected ?? _offlineFiles.Primary)?.DisplayName ?? "";
+        ActiveFileCaption.Visibility = _isOfflineMode && ActiveFileCaption.Text.Length > 0
+            ? Visibility.Visible : Visibility.Collapsed;
         UpdateFilesLabel();
         if (ShouldShowLiveDeviceChips())
         {
@@ -904,7 +897,9 @@ public partial class MainWindow : Window
                 Background = isSelected
                     ? ThemeBrushes.Brush("ComboItemSelectedBackground")
                     : ThemeBrushes.Brush("LayoutInactiveBackground"),
-                BorderBrush = (Brush)new BrushConverter().ConvertFromString(file.ColorHex)!,
+                BorderBrush = _offlineFiles.Count == 1 && !_singleFileColorOverrides.Contains(file.FilePath)
+                    ? ThemeBrushes.Brush("WorkspaceEdge")
+                    : (Brush)new BrushConverter().ConvertFromString(file.ColorHex)!,
                 BorderThickness = new Thickness(isSelected ? 2 : 1),
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(8, 2, 4, 2),
@@ -1462,6 +1457,8 @@ public partial class MainWindow : Window
             return;
         if (_fileVisibilityMemory.Remove(previousPath, out var visible))
             _fileVisibilityMemory[newPath] = visible;
+        if (_singleFileColorOverrides.Remove(previousPath))
+            _singleFileColorOverrides.Add(newPath);
         if (_fileColorMemory.Remove(previousPath, out var color))
             _fileColorMemory[newPath] = color;
     }
@@ -1635,7 +1632,25 @@ public partial class MainWindow : Window
             BorderThickness = new Thickness(1)
         };
 
-        var currentHex = _offlineFiles.Files.FirstOrDefault(f => f.Id == id)?.ColorHex;
+        var file = _offlineFiles.Files.FirstOrDefault(f => f.Id == id);
+        if (file is null) return;
+        var currentHex = file.ColorHex;
+        var reset = new MenuItem
+        {
+            Header = Loc.Language == Loc.ZhCn ? "单文件按通道配色" : "Use channel colors in single-file view",
+            Style = TryFindResource("DarkMenuItemStyle") as Style,
+            IsCheckable = true,
+            IsChecked = !_singleFileColorOverrides.Contains(file.FilePath)
+        };
+        reset.Click += (_, _) =>
+        {
+            _singleFileColorOverrides.Remove(file.FilePath);
+            RebuildOfflineFileChips();
+            RefreshAllPlots(force: true);
+            SaveSessionMemory();
+        };
+        menu.Items.Add(reset);
+        menu.Items.Add(new Separator());
         foreach (var hex in FileColorChoices)
         {
             var swatch = new System.Windows.Shapes.Ellipse
@@ -1683,8 +1698,9 @@ public partial class MainWindow : Window
         if (!_offlineFiles.SetColor(id, hex))
             return;
 
-        var file = _offlineFiles.Files.FirstOrDefault(f => f.Id == id);
-        if (file is { IsUnsavedCapture: false })
+        var file = _offlineFiles.Files.First(f => f.Id == id);
+        _singleFileColorOverrides.Add(file.FilePath);
+        if (!file.IsUnsavedCapture)
             _fileColorMemory[file.FilePath] = file.ColorHex;
 
         RebuildOfflineFileChips();
@@ -1870,6 +1886,53 @@ public partial class MainWindow : Window
     // Replay：打开 VBO 文件
     // ============================================================
 
+    private ContextMenu HeaderMenu(Button anchor) => new()
+    {
+        PlacementTarget = anchor, Placement = PlacementMode.Bottom, VerticalOffset = 3
+    };
+
+    private void LoadOptions_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = HeaderMenu(LoadOptions);
+        string[] formats = ["VBO", "KML / KMZ", "OxTS XCOM / NCOM", "CMTS Simulator · CSV"];
+        for (int i = 0; i < formats.Length; i++)
+        {
+            var item = new MenuItem { Header = formats[i], Tag = i + 2,
+                Style = (Style)FindResource("DarkMenuItemStyle") };
+            item.Click += OpenVboButton_Click;
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
+    private void AllRecordMenu_Click(object sender, RoutedEventArgs e) =>
+        OpenRecordingActions(AllRecordMenu, RemoteRecordStartButton, RemoteRecordStopButton);
+
+    private void FocusRecordOptions_Click(object sender, RoutedEventArgs e) =>
+        OpenRecordingActions(FocusRecordOptions, RecordButton, StopRecordButton);
+
+    private void OpenRecordingActions(Button anchor, Button primary, Button stop)
+    {
+        var menu = HeaderMenu(anchor);
+        foreach (var button in new[] { primary, stop })
+        {
+            var item = new MenuItem
+            {
+                Header = button == stop ? Loc.T("Toolbar.RecordStop") :
+                    button == RecordButton && _recordingSession.State != RecordingState.Stopped
+                    ? RecordLabelText.Text : Loc.T("Toolbar.RecordStart"),
+                Style = (Style)FindResource("DarkMenuItemStyle")
+            };
+            item.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = button });
+            item.Click += (_, _) =>
+            {
+                if (button.IsEnabled) button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
+            };
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
     private async void OpenVboButton_Click(
         object sender,
         RoutedEventArgs e)
@@ -1898,6 +1961,7 @@ public partial class MainWindow : Window
                     "OxTS XCOM / NCOM (*.xcom;*.ncom)|*.xcom;*.ncom|" +
                     "CMTS Simulator telemetry (*.csv)|*.csv|" +
                     "All files (*.*)|*.*",
+                FilterIndex = sender is MenuItem { Tag: int filter } ? filter : 1,
                 InitialDirectory = initialDir,
                 Multiselect = true
             };
@@ -2072,24 +2136,47 @@ public partial class MainWindow : Window
     }
 
 
+    private void TopBar_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged)
+            ApplyTopBarDensity(e.NewSize.Width);
+    }
+
+    private void ApplyTopBarDensity(double width)
+    {
+        // Keep recording, Stop and the timer on one row. The source toolbar in
+        // the flexible center column manages its own overflow independently.
+        bool shortLabels = width < 1220;
+        bool compact = width < 1600;
+        bool narrow = width < 1370;
+        ToolBar.SetOverflowMode(AppearanceTools, compact ? OverflowMode.Always : OverflowMode.Never);
+        ToolBar.SetOverflowMode(ClockTools, narrow ? OverflowMode.Always : OverflowMode.Never);
+        ClockDivider.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        ClockTools.Margin = compact ? new Thickness(0, 0, 6, 0) : default;
+        // Leave room for source overflow when a long connection name and Stop are both visible.
+        ConnectionStatusText.MaxWidth = narrow ? 100 : Math.Clamp(width - 1472, 128, 168);
+        OnlineModeButton.MinWidth = OfflineModeButton.MinWidth = compact ? 56 : 68;
+        BrandDivider.Margin = compact ? new Thickness(6, 0, 4, 0) : new Thickness(12, 0, 10, 0);
+        LayoutDivider.Margin = new Thickness(4, 0, compact ? 6 : 12, 0);
+        ModeSwitch.Margin = new Thickness(0, 0, compact ? 6 : 14, 0);
+        ElapsedLabelText.Visibility = shortLabels ? Visibility.Collapsed : Visibility.Visible;
+        AllRecordText.Text = Loc.T(shortLabels ? "Toolbar.AllShort" : "Toolbar.RemoteAll");
+    }
+
     private void ApplyModeUi()
     {
         if (OnlineModeButton is null || OfflineModeButton is null)
             return;
 
+        RefreshRemoteRecordButtons();
         RecordAgainButton.Visibility = _isOfflineMode ? Visibility.Collapsed : Visibility.Visible;
         ClearOfflineButton.Visibility = _isOfflineMode ? Visibility.Visible : Visibility.Collapsed;
-        Grid.SetRow(CurveFilesBar, _isOfflineMode ? 1 : 0);
-        Grid.SetColumn(CurveFilesBar, _isOfflineMode ? 0 : 2);
-        Grid.SetColumnSpan(CurveFilesBar, _isOfflineMode ? 6 : 1);
 
         // Mutual exclusive highlight. Online mode shows connected devices in the Files row.
         if (_isOfflineMode)
         {
             OnlineModeButton.Style = (Style)FindResource("NavButtonStyle");
             OfflineModeButton.Style = (Style)FindResource("NavButtonActiveStyle");
-            OnlineModeButton.Opacity = 0.45;
-            OfflineModeButton.Opacity = 1.0;
 
             if (OnlineToolsPanel is not null)
                 OnlineToolsPanel.Visibility = Visibility.Collapsed;
@@ -2098,8 +2185,6 @@ public partial class MainWindow : Window
         {
             OnlineModeButton.Style = (Style)FindResource("NavButtonActiveStyle");
             OfflineModeButton.Style = (Style)FindResource("NavButtonStyle");
-            OnlineModeButton.Opacity = 1.0;
-            OfflineModeButton.Opacity = 0.45;
 
             if (OnlineToolsPanel is not null)
                 OnlineToolsPanel.Visibility = Visibility.Visible;
@@ -2181,6 +2266,29 @@ public partial class MainWindow : Window
         ThemeMoreButton.ContextMenu.IsOpen = true;
     }
 
+    private void Material_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: string material }) return;
+        AppearanceService.SetWorkspaceMaterial(material);
+        RefreshMaterialMenu();
+    }
+
+    private void RefreshMaterialMenu()
+    {
+        bool available = ThemeManager.CurrentMode is AppThemeMode.Dark or AppThemeMode.Glass
+            && ThemeManager.AllowsTransparency;
+        var current = ThemeManager.NormalizeMaterial(AppearanceService.Preferences.WorkspaceMaterial);
+        foreach (var item in new[] { MaterialGoldItem, MaterialStoneItem, MaterialWoodItem, MaterialNoneItem })
+        {
+            string key = (string)item.Tag;
+            item.Header = Loc.T("Menu.Material." + key);
+            item.IsChecked = available && current == key;
+            item.IsEnabled = available;
+            item.ToolTip = available ? null : Loc.T("Menu.Material.Unavailable");
+            ToolTipService.SetShowOnDisabled(item, true);
+        }
+    }
+
     private void ThemeIconGold_Click(object sender, RoutedEventArgs e)
     {
         AppearanceService.SetTheme(AppThemeMode.IconGold);
@@ -2207,6 +2315,7 @@ public partial class MainWindow : Window
         var showLight = mode == AppThemeMode.Light;
 
         // Label: current binary mode; when Custom, still show last Light/Dark target as Dark→toggle to Light.
+        ThemeIcon.Text = showLight ? "\uE706" : "\uE708";
         ThemeToggleButton.Content = mode == AppThemeMode.Glass
             ? (Loc.Language == Loc.En ? "Glass" : "玻璃")
             : Loc.T(showLight ? "Menu.Theme.Light" : "Menu.Theme.Dark");
@@ -2227,15 +2336,26 @@ public partial class MainWindow : Window
             ThemeIconGoldItem.IsChecked = mode == AppThemeMode.IconGold;
         if (ThemeGlassItem is not null)
             ThemeGlassItem.IsChecked = mode == AppThemeMode.Glass;
+        RefreshMaterialMenu();
     }
 
     private void ApplyLocalizedToolbar()
     {
+        Language = System.Windows.Markup.XmlLanguage.GetLanguage(Loc.Language);
         Title = Loc.T("App.Title");
+        WindowMinimize.ToolTip = Loc.T("Window.Minimize");
+        WindowClose.ToolTip = Loc.T("Window.Close");
+        UpdateMaximizeButton();
 
         if (LayoutMenuRoot is not null)
         {
             LayoutMenuRoot.Header = Loc.T("Menu.Layout");
+            ColumnsDockItem.Header = Loc.T("Layout.Columns");
+            UndoDockItem.Header = Loc.T("Layout.Undo");
+            SaveDockItem.Header = Loc.T("Layout.Save");
+            LoadDockItem.Header = Loc.T("Layout.Load");
+            HeaderAddPlot.Content = Loc.T("Curves.AddPlot").TrimStart('+', ' ');
+            HeaderChannels.Content = Loc.T("Layout.Channels") + "  ⌄";
             LayoutMenuRoot.ToolTip = Loc.T("Menu.LayoutTip");
         }
         if (LangZhItem is not null)
@@ -2270,6 +2390,14 @@ public partial class MainWindow : Window
         SetText(LayoutCellChart, Loc.T("Layout.Chart"), Loc.T("Layout.ToggleChart"));
         SetText(LayoutCellReset, Loc.T("Layout.Reset"), Loc.T("Layout.ResetTip"));
 
+        ApplyTopBarDensity(TopBar.ActualWidth);
+        System.Windows.Automation.AutomationProperties.SetName(AllRecordMenu, Loc.T("Toolbar.RemoteAll"));
+        System.Windows.Automation.AutomationProperties.SetName(PreferencesBar, Loc.T("Toolbar.Preferences"));
+        AllRecordMenu.ToolTip = Loc.T("Toolbar.RemoteScope");
+        RecordButton.ToolTip = FocusRecordOptions.ToolTip = Loc.T("Toolbar.FocusTip");
+        LoadOptions.ToolTip = Loc.T("Toolbar.LoadByType");
+        System.Windows.Automation.AutomationProperties.SetName(LoadOptions, (string)LoadOptions.ToolTip);
+        System.Windows.Automation.AutomationProperties.SetName(FocusRecordOptions, Loc.T("Toolbar.Focus"));
         if (LoadVboButton is not null)
         {
             LoadVboButton.Content = Loc.T("Toolbar.Load");
@@ -2326,7 +2454,11 @@ public partial class MainWindow : Window
         if (XAxisAutoScaleCheckBox is not null)
             XAxisAutoScaleCheckBox.Content = Loc.T("Curves.XAutoScale");
         if (FollowMinuteCheckBox is not null)
+        {
             FollowMinuteCheckBox.Content = Loc.T("Curves.FollowMinute");
+            FollowMinuteCheckBox.ToolTip = Loc.Language == Loc.ZhCn
+                ? "在线模式下选择时间轴，退出试次对比后可用。" : "Available on the live time axis outside run comparison.";
+        }
         if (AddGateAtCursorButton is not null)
         {
             AddGateAtCursorButton.Content = Loc.T("Curves.AddGate");
@@ -2386,6 +2518,7 @@ public partial class MainWindow : Window
             ReplayFileText.Text = Loc.T("Replay.NoFile");
 
         RefreshPlotChromeLocalization();
+        if (IsLoaded) RefreshAllPlots(force: true);
         UpdateConnectionStatusUi();
     }
 
@@ -2397,7 +2530,7 @@ public partial class MainWindow : Window
         {
             RecordingState.Recording => Loc.T("Toolbar.RecordPause"),
             RecordingState.Paused => Loc.T("Toolbar.RecordResume"),
-            _ => Loc.T("Toolbar.RecordStart")
+            _ => Loc.T("Toolbar.Focus")
         };
     }
 
@@ -2410,7 +2543,7 @@ public partial class MainWindow : Window
             if (plot.AutoScaleYCheckBox is not null)
                 plot.AutoScaleYCheckBox.Content = Loc.T("Curves.AutoY");
             if (plot.AddChannelButton is not null)
-                plot.AddChannelButton.Content = Loc.T("Curves.AddChannel");
+                UpdateRailLabels(plot);
             if (plot.AddPlotButton is not null)
                 plot.AddPlotButton.Content = Loc.T("Curves.AddPlot");
             if (plot.RemovePlotButton is not null)
@@ -2513,188 +2646,47 @@ public partial class MainWindow : Window
         _layoutShowMap = true;
         _layoutShowChart = true;
 
-        _layoutDashboardWidth = LayoutDefaultDashboardWidth;
-        _layoutTestResultsWidth = LayoutDefaultTestResultsWidth;
-        _layoutMapWidth = LayoutDefaultMapWidth;
-        _layoutCurvesHeight = LayoutDefaultCurvesHeight;
-        _layoutDashboardMin = 280;
-        _layoutTestResultsMin = 260;
-        _layoutMapMin = 300;
-        _layoutCurvesMin = 240;
-        _layoutTopPanelsMin = 200;
-
-        if (DashboardColumn is not null)
-        {
-            DashboardColumn.Width = LayoutDefaultDashboardWidth;
-            DashboardColumn.MinWidth = 280;
-        }
-
-        if (TestResultsColumn is not null)
-        {
-            TestResultsColumn.Width = LayoutDefaultTestResultsWidth;
-            TestResultsColumn.MinWidth = 260;
-        }
-
-        if (MapColumn is not null)
-        {
-            MapColumn.Width = LayoutDefaultMapWidth;
-            MapColumn.MinWidth = 300;
-        }
-
-        if (CurvesRow is not null)
-        {
-            CurvesRow.Height = LayoutDefaultCurvesHeight;
-            CurvesRow.MinHeight = 240;
-        }
-
-        if (TopPanelsRow is not null)
-            TopPanelsRow.Height = LayoutDefaultTopPanelsHeight;
-
+        DashboardPage.SetLayout(DockLayout.Default);
         ApplyLayoutVisibility();
         SyncLayoutMapVisuals();
     }
 
+    private void ChangeDockLayout(object sender, RoutedEventArgs e)
+    {
+        if (sender == SaveDockItem)
+        {
+            try { DashboardPage.Save(); }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            { MessageBox.Show(this, Loc.T("Layout.WriteError"), Title, MessageBoxButton.OK, MessageBoxImage.Warning); }
+            return;
+        }
+        try
+        {
+            if (sender == ColumnsDockItem) DashboardPage.SetLayout(DockLayout.Columns);
+            else if (sender == UndoDockItem) DashboardPage.Undo();
+            else if (sender == LoadDockItem) DashboardPage.Restore();
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or
+            System.IO.InvalidDataException or System.Text.Json.JsonException)
+        {
+            MessageBox.Show(this, Loc.T("Layout.ReadError"), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (_workspaceMaximize.IsMaximized) ApplyVisibilityFlags(_workspaceMaximize.Exit());
+        if (sender != UndoDockItem) ApplyVisibilityFlags(new(true, true, true, true));
+        ApplyLayoutVisibility();
+        SyncLayoutMapVisuals();
+    }
 
     private void ApplyLayoutVisibility()
     {
-        var dash = _layoutShowDashboard;
-        var test = _layoutShowTestResults;
-        var map = _layoutShowMap;
-        var chart = _layoutShowChart;
-
-        // If Map was parked in the Test Results column, persist its dragged width
-        // before we restore home columns / saved GridLengths.
-        if (_topPanelsRewiredDashMap && TestResultsColumn is not null)
-        {
-            if (TestResultsColumn.Width.Value > 0 || TestResultsColumn.Width.IsStar)
-                _layoutMapWidth = TestResultsColumn.Width;
-            if (TestResultsColumn.MinWidth > 0)
-                _layoutMapMin = TestResultsColumn.MinWidth;
-        }
-
-        if (TrackMapPanelControl is not null)
-            Grid.SetColumn(TrackMapPanelControl, 4);
-        _topPanelsRewiredDashMap = false;
-
-        SetColumnPanelVisible(
-            DashboardColumn,
-            DashboardPanelControl,
-            dash,
-            ref _layoutDashboardWidth,
-            ref _layoutDashboardMin,
-            fallbackWidth: LayoutDefaultDashboardWidth,
-            fallbackMin: 280);
-
-        SetColumnPanelVisible(
-            TestResultsColumn,
-            TestResultsPanelControl,
-            test,
-            ref _layoutTestResultsWidth,
-            ref _layoutTestResultsMin,
-            fallbackWidth: LayoutDefaultTestResultsWidth,
-            fallbackMin: 260);
-
-        SetColumnPanelVisible(
-            MapColumn,
-            TrackMapPanelControl,
-            map,
-            ref _layoutMapWidth,
-            ref _layoutMapMin,
-            fallbackWidth: LayoutDefaultMapWidth,
-            fallbackMin: 300);
-
-        // WPF GridSplitter only resizes adjacent columns. When the middle panel is
-        // hidden, park Map in column 2 so Dashboard|splitter|Map share width.
-        if (dash && map && !test &&
-            TrackMapPanelControl is not null &&
-            TestResultsColumn is not null &&
-            MapColumn is not null)
-        {
-            Grid.SetColumn(TrackMapPanelControl, 2);
-
-            var mapWidth = MapColumn.Width;
-            var mapMin = MapColumn.MinWidth;
-            MapColumn.MinWidth = 0;
-            MapColumn.Width = new GridLength(0);
-            TestResultsColumn.Width = mapWidth;
-            TestResultsColumn.MinWidth = mapMin > 0 ? mapMin : 300;
-
-            if (DashboardSplitter is not null)
-                DashboardSplitter.Visibility = Visibility.Visible;
-            if (MapSplitter is not null)
-                MapSplitter.Visibility = Visibility.Collapsed;
-
-            _topPanelsRewiredDashMap = true;
-        }
-        else
-        {
-            if (DashboardSplitter is not null)
-            {
-                DashboardSplitter.Visibility =
-                    dash && (test || map)
-                        ? Visibility.Visible
-                        : Visibility.Collapsed;
-            }
-
-            if (MapSplitter is not null)
-            {
-                MapSplitter.Visibility =
-                    map && test
-                        ? Visibility.Visible
-                        : Visibility.Collapsed;
-            }
-        }
-
-        // Chart (curves row)
-        if (CurvesPanelBorder is not null)
-            CurvesPanelBorder.Visibility =
-                chart ? Visibility.Visible : Visibility.Collapsed;
-
-        var anyTop = dash || test || map;
-
-        if (CurvesRowSplitter is not null)
-            CurvesRowSplitter.Visibility =
-                chart && anyTop ? Visibility.Visible : Visibility.Collapsed;
-
-        if (CurvesRow is not null)
-        {
-            if (chart)
-            {
-                if (_layoutCurvesHeight is GridLength h)
-                    CurvesRow.Height = h;
-                else
-                    CurvesRow.Height = LayoutDefaultCurvesHeight;
-                CurvesRow.MinHeight = _layoutCurvesMin > 0 ? _layoutCurvesMin : 240;
-            }
-            else
-            {
-                if (CurvesRow.Height.Value > 0 || CurvesRow.Height.IsStar)
-                    _layoutCurvesHeight = CurvesRow.Height;
-                if (CurvesRow.MinHeight > 0)
-                    _layoutCurvesMin = CurvesRow.MinHeight;
-                CurvesRow.MinHeight = 0;
-                CurvesRow.Height = new GridLength(0);
-            }
-        }
-
-        // Allow all top panels closed so Chart can fill the workspace alone.
-        if (TopPanelsRow is not null)
-        {
-            if (!anyTop)
-            {
-                if (TopPanelsRow.MinHeight > 0)
-                    _layoutTopPanelsMin = TopPanelsRow.MinHeight;
-                TopPanelsRow.MinHeight = 0;
-                TopPanelsRow.Height = new GridLength(0);
-            }
-            else
-            {
-                TopPanelsRow.MinHeight = _layoutTopPanelsMin > 0 ? _layoutTopPanelsMin : 200;
-                TopPanelsRow.Height = LayoutDefaultTopPanelsHeight;
-            }
-        }
+        DashboardPanelControl.Visibility = _layoutShowDashboard ? Visibility.Visible : Visibility.Collapsed;
+        TestResultsPanelControl.Visibility = _layoutShowTestResults ? Visibility.Visible : Visibility.Collapsed;
+        TrackMapPanelControl.Visibility = _layoutShowMap ? Visibility.Visible : Visibility.Collapsed;
+        CurvesPanelBorder.Visibility = _layoutShowChart ? Visibility.Visible : Visibility.Collapsed;
+        DashboardPage.InvalidateMeasure();
+        SyncWorkspaceMaximizeChrome();
     }
-
 
     private void SyncLayoutMapVisuals()
     {
@@ -2738,48 +2730,7 @@ public partial class MainWindow : Window
     }
 
 
-    private static void SetColumnPanelVisible(
-        ColumnDefinition? column,
-        UIElement? panel,
-        bool visible,
-        ref GridLength? savedWidth,
-        ref double savedMin,
-        GridLength fallbackWidth,
-        double fallbackMin)
-    {
-        if (panel is not null)
-            panel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-
-        if (column is null)
-            return;
-
-        if (visible)
-        {
-            column.Width = savedWidth ?? fallbackWidth;
-            column.MinWidth = savedMin > 0 ? savedMin : fallbackMin;
-        }
-        else
-        {
-            if (column.Width.Value > 0 || column.Width.IsStar)
-                savedWidth = column.Width;
-            if (column.MinWidth > 0)
-                savedMin = column.MinWidth;
-            column.MinWidth = 0;
-            column.Width = new GridLength(0);
-        }
-    }
-
-
-
-
-
-    // ============================================================
-    // X Axis
-    // ============================================================
-
-    /// <summary>
-    /// 当前可用通道变化后，把已选但已不存在的通道改成默认。
-    /// </summary>
+    // Keep channel selection synchronized with live and offline sources.
     private void SanitizePlotChannelSelections()
     {
         // Online switches ChannelRegistry to live-core (narrower set), but opened VBOs stay in _offlineFiles.
@@ -2832,7 +2783,7 @@ public partial class MainWindow : Window
     {
         var available = ChannelRegistry.Instance.Available.ToList();
 
-        XAxisSelector.DisplayMemberPath = nameof(ChannelInfo.DisplayName);
+        XAxisSelector.ItemTemplate = (DataTemplate)FindResource("WorkspaceChannel");
         XAxisSelector.SelectedValuePath = nameof(ChannelInfo.Id);
         XAxisSelector.ItemsSource = available;
 
@@ -2933,8 +2884,7 @@ public partial class MainWindow : Window
             h = _curvesViewportHeight;
         if (h < 50)
             h = 280;
-        // Margin (6*2) + bottom resize thumb (~6)
-        return Math.Max(PlotMinHeightPx, h - 18);
+        return Math.Max(PlotMinHeightPx, h);
     }
 
     private void ApplySinglePlotFillHeight(bool rebuild)
@@ -2963,8 +2913,7 @@ public partial class MainWindow : Window
             var row = i * 2;
             if (row >= PlotContainer.RowDefinitions.Count)
                 break;
-            PlotContainer.RowDefinitions[row].Height =
-                new GridLength(Math.Max(PlotMinHeightPx, _plots[i].HeightPx));
+            SetPlotRowSize(PlotContainer.RowDefinitions[row], i);
         }
     }
 
@@ -3442,6 +3391,35 @@ public partial class MainWindow : Window
     }
 
 
+    private void PlotCommandHost_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Width < 570 && PlotCommandHost.Children.Contains(PlotActions))
+        {
+            PlotCommandHost.Children.Remove(PlotActions);
+            PlotTools.Items.Insert(1, PlotActions);
+        }
+        else if (e.NewSize.Width >= 570 && PlotTools.Items.Contains(PlotActions))
+        {
+            PlotTools.Items.Remove(PlotActions);
+            PlotCommandHost.Children.Insert(0, PlotActions);
+        }
+    }
+
+    private void HeaderAddPlot_Click(object sender, RoutedEventArgs e) => AddPlot();
+
+    private void HeaderChannels_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = HeaderChannels, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        for (int i = 0; i < _plots.Count; i++)
+        {
+            var plot = _plots[i];
+            var item = new MenuItem { Header = $"{i + 1}  {plot.Name}  ·  {Loc.T("Curves.AddChannel")}", Style = (Style)FindResource("DarkMenuItemStyle") };
+            item.Click += (_, _) => AddChannel(plot);
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count > 0) menu.IsOpen = true;
+    }
+
     private void AddPlot()
     {
         var isFirst = _plots.Count == 0;
@@ -3523,13 +3501,9 @@ public partial class MainWindow : Window
         scottPlot.SetStyle(
             new ScottPlot.PlotStyle
             {
-                // 最外层背景（与曲线区卡片一致）
-                FigureBackgroundColor =
-                    ThemeBrushes.ScottPlot("PanelBackground", "#12171E"),
-
-                // 绘图区背景
-                DataBackgroundColor =
-                    ThemeBrushes.ScottPlot("CardBackground", "#0E131A"),
+                // One tinted WPF surface behind the readout and the chart. No per-frame blur.
+                FigureBackgroundColor = ScottPlot.Colors.Transparent,
+                DataBackgroundColor = ScottPlot.Colors.Transparent,
 
                 // 坐标轴 / 刻度文字（DateTimeTicksBottom 会冲掉，见 ApplyAxisLabelColors）
                 AxisColor =
@@ -3570,19 +3544,34 @@ public partial class MainWindow : Window
         var axisLabelColor =
             ThemeBrushes.ScottPlot("TextSecondary", "#8A94A6");
 
+        SharedCurveAxis.Configure(scottPlot);
+        scottPlot.Axes.Top.FrameLineStyle.Color = ScottPlot.Colors.Transparent;
+        scottPlot.Axes.Right.FrameLineStyle.Color = ScottPlot.Colors.Transparent;
+        scottPlot.Axes.Left.FrameLineStyle.Color = scottPlot.Axes.Bottom.FrameLineStyle.Color =
+            ThemeBrushes.ScottPlot("BorderBrushSoft", "#484B50");
         foreach (var axis in scottPlot.Axes.GetAxes())
         {
             axis.TickLabelStyle.ForeColor = tickColor;
             axis.Label.ForeColor = axisLabelColor;
+            axis.Label.FontSize = 12;
+            axis.Label.FontName = "Microsoft YaHei UI";
+            axis.Label.Bold = false;
         }
     }
 
 
+    // Stored heights are the user's requests. Spare viewport space belongs to the
+    // last row, never to a gutter above the X axis or to the saved session.
+    private void SetPlotRowSize(RowDefinition row, int index)
+    {
+        var last = index == _plots.Count - 1;
+        var fill = _plots.Count == 1 && _singlePlotFillsViewport;
+        SharedCurveAxis.SizeRow(row, _plots[index].HeightPx, PlotMinHeightPx, last, fill);
+    }
+
     private void RefreshPlotContainer()
     {
-        // Keep HeightPx as source of truth; sync from live rows if user dragged.
-        CapturePlotRowHeightsFromContainer();
-
+        SharedXAxis.Clear();
         PlotContainer.Children.Clear();
         PlotContainer.RowDefinitions.Clear();
         PlotContainer.ColumnDefinitions.Clear();
@@ -3595,116 +3584,81 @@ public partial class MainWindow : Window
 
         for (var i = 0; i < _plots.Count; i++)
         {
-            var heightPx = Math.Max(PlotMinHeightPx, _plots[i].HeightPx);
-            _plots[i].HeightPx = heightPx;
-
-            PlotContainer.RowDefinitions.Add(
-                new RowDefinition
-                {
-                    Height = new GridLength(heightPx),
-                    MinHeight = PlotMinHeightPx
-                });
-
-            var plotControl = CreatePlotControl(_plots[i]);
+            var row = new RowDefinition();
+            SetPlotRowSize(row, i);
+            PlotContainer.RowDefinitions.Add(row);
+            var last = i == _plots.Count - 1;
+            var plotControl = CreatePlotControl(_plots[i], last);
             Grid.SetRow(plotControl, PlotContainer.RowDefinitions.Count - 1);
             PlotContainer.Children.Add(plotControl);
 
-            // Resize thumb under every plot (including the last) — grows/shrinks that plot only.
-            PlotContainer.RowDefinitions.Add(
-                new RowDefinition { Height = GridLength.Auto });
-
-            var thumb = CreatePlotHeightThumb(_plots[i]);
+            // Keep the final resize target inside the lower plot margin.
+            var thumb = CreatePlotHeightThumb(_plots[i], row);
+            if (last)
+            {
+                thumb.VerticalAlignment = VerticalAlignment.Bottom;
+            }
+            else
+                PlotContainer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Grid.SetRow(thumb, PlotContainer.RowDefinitions.Count - 1);
             PlotContainer.Children.Add(thumb);
         }
     }
 
-    private FrameworkElement CreatePlotHeightThumb(PlotDefinition plot)
+    private Thumb CreatePlotHeightThumb(PlotDefinition plot, RowDefinition plotRow)
     {
-        var thumb = new Border
+        var thumb = new Thumb
         {
-            Height = 6,
-            Cursor = Cursors.SizeNS,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Margin = new Thickness(0, 2, 0, 2),
-            ToolTip = "Drag to resize plot height"
+            Height = 6, Tag = "PlotHeight", Cursor = Cursors.SizeNS,
+            Style = (Style)FindResource("DockSplitter"), Focusable = true,
+            ToolTip = Loc.Language == Loc.ZhCn ? "拖动或按 ↑ ↓ 调整图高" : "Drag or use ↑ ↓ to resize plot"
         };
-        thumb.SetResourceReference(Border.BackgroundProperty, "SurfaceElevated");
-
-        double startY = 0;
-        double startH = 0;
-        var dragging = false;
-
-        thumb.MouseLeftButtonDown += (_, e) =>
+        System.Windows.Automation.AutomationProperties.SetName(thumb, (string)thumb.ToolTip);
+        void Resize(double height)
         {
-            startY = e.GetPosition(PlotContainer).Y;
-            startH = plot.HeightPx;
-            dragging = true;
-            thumb.CaptureMouse();
-            e.Handled = true;
-        };
-
-        thumb.MouseMove += (_, e) =>
-        {
-            if (!dragging || !thumb.IsMouseCaptured)
-                return;
-
-            var dy = e.GetPosition(PlotContainer).Y - startY;
-            var next = Math.Max(PlotMinHeightPx, startH + dy);
-            if (Math.Abs(next - plot.HeightPx) < 0.5)
-                return;
-
+            var next = Math.Max(PlotMinHeightPx, height);
+            if (Math.Abs(next - plot.HeightPx) < .5) return;
             plot.HeightPx = next;
             _singlePlotFillsViewport = false;
             ApplyPlotHeightsToRows();
-        };
+        }
 
-        thumb.MouseLeftButtonUp += (_, e) =>
+        double origin = 0, heightBefore = 0, requestBefore = 0;
+        bool fillBefore = false;
+        thumb.DragStarted += (_, _) =>
         {
-            if (!dragging)
+            origin = Mouse.GetPosition(PlotContainer).Y;
+            heightBefore = plotRow.ActualHeight;
+            requestBefore = plot.HeightPx;
+            fillBefore = _singlePlotFillsViewport;
+        };
+        thumb.DragDelta += (_, _) => Resize(heightBefore + Mouse.GetPosition(PlotContainer).Y - origin);
+        thumb.DragCompleted += (_, e) =>
+        {
+            if (e.Canceled)
+            {
+                plot.HeightPx = requestBefore;
+                _singlePlotFillsViewport = fillBefore;
+                ApplyPlotHeightsToRows();
                 return;
-            dragging = false;
-            if (thumb.IsMouseCaptured)
-                thumb.ReleaseMouseCapture();
+            }
+            ScheduleSessionMemorySave();
+        };
+        thumb.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Up or Key.Down)) return;
+            Resize(plotRow.ActualHeight + (e.Key == Key.Up ? -8 : 8));
             ScheduleSessionMemorySave();
             e.Handled = true;
         };
-
-        thumb.LostMouseCapture += (_, _) => { dragging = false; };
-
         return thumb;
     }
-
-    /// <summary>
-    /// Persist each plot row height from the live Grid before rebuild.
-    /// Layout: plot0, thumb, plot1, thumb, ... => plot i at row i*2.
-    /// </summary>
-    private void CapturePlotRowHeightsFromContainer()
-    {
-        if (PlotContainer.RowDefinitions.Count == 0 || _plots.Count == 0)
-            return;
-
-        for (var i = 0; i < _plots.Count; i++)
-        {
-            var row = i * 2;
-            if (row >= PlotContainer.RowDefinitions.Count)
-                break;
-
-            var def = PlotContainer.RowDefinitions[row];
-            if (def.ActualHeight > 1)
-                _plots[i].HeightPx = def.ActualHeight;
-            else if (def.Height.IsAbsolute && def.Height.Value > 0)
-                _plots[i].HeightPx = def.Height.Value;
-        }
-    }
-
 
     // ============================================================
     // 创建单个 Plot UI
     // ============================================================
 
-    private FrameworkElement CreatePlotControl(
-        PlotDefinition plot)
+    private FrameworkElement CreatePlotControl(PlotDefinition plot, bool last)
     {
         var outerBorder = new Border
         {
@@ -3717,49 +3671,24 @@ public partial class MainWindow : Window
             Margin =
                 new Thickness(0, 0, 0, 0),
 
-            Padding =
-                new Thickness(8),
+            Padding = new Thickness(8, 5, 8, last ? 0 : 5),
 
-            // Stretch within fixed-pixel plot row (height set by outer Grid + drag thumb).
             VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
         // DynamicResource so Light/Dark swap updates plot chrome (not a one-shot ThemeBrushes assign).
-        outerBorder.SetResourceReference(Border.BackgroundProperty, "CardBackground");
+        outerBorder.SetResourceReference(Border.BackgroundProperty, "WorkspaceInset");
         outerBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrushSoft");
 
 
         var root = new Grid();
 
 
-        root.RowDefinitions.Add(
-            new RowDefinition
-            {
-                Height =
-                    GridLength.Auto
-            });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
+        root.ColumnDefinitions.Add(new ColumnDefinition());
+        var editor = new StackPanel();
+        var header = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 8, 0, 0) };
 
-
-        root.RowDefinitions.Add(
-            new RowDefinition
-            {
-                // Stretch with parent plot row height.
-                Height = new GridLength(1, GridUnitType.Star),
-                MinHeight = 80
-            });
-
-
-        // ========================================================
-        // Plot Header: name / Auto Y / + Channel / channels (wrap) / Add Plot / Remove
-        // ========================================================
-
-        var header = new DockPanel
-        {
-            LastChildFill = true,
-            Margin = new Thickness(0, 0, 0, 6)
-        };
-
-        // Dock order: first Right = rightmost. Remove stays far right; Add Plot sits to its left.
         var removePlotButton = new Button
         {
             Content = Loc.T("Curves.RemovePlot"),
@@ -3851,7 +3780,7 @@ public partial class MainWindow : Window
                 plot.LockedLimits = plot.WpfPlot.Plot.Axes.GetLimits();
             ScheduleSessionMemorySave();
         };
-        chrome.Children.Add(autoScaleCheckBox);
+
 
         var addChannelButton = new Button
         {
@@ -3863,19 +3792,18 @@ public partial class MainWindow : Window
             FrameworkElement.StyleProperty,
             "ToolButtonStyle");
         addChannelButton.Click += (_, _) => AddChannel(plot);
-        chrome.Children.Add(addChannelButton);
         plot.AddChannelButton = addChannelButton;
-
+        editor.Children.Add(chrome);
+        ComboBox? primary = null;
         foreach (var channel in plot.Channels)
-            chrome.Children.Add(CreateChannelControl(plot, channel));
+        {
+            var chip = CreateChannelControl(plot, channel, primary == null, out var selector);
+            primary ??= selector;
+            editor.Children.Add(chip);
+        }
+        editor.Children.Add(header);
+        root.Children.Add(CreatePlotRail(plot, editor, primary));
 
-        header.Children.Add(chrome);
-
-        Grid.SetRow(header, 0);
-        root.Children.Add(header);
-
-
-        // ========================================================
         // ScottPlot
         // ========================================================
 
@@ -3890,17 +3818,28 @@ public partial class MainWindow : Window
         ApplyDarkPlotStyle(wpfPlot);
 
         plot.WpfPlot = wpfPlot;
+        plot.CursorLayer = new CurveCursorLayer(wpfPlot);
+        wpfPlot.Plot.RenderManager.RenderFinished += (_, _) =>
+        {
+            if (!Dispatcher.CheckAccess() || plot.WpfPlot != wpfPlot) return;
+            // Zoom, resize and live samples can all change the data-to-screen transform.
+            plot.CursorLayer.InvalidateVisual();
+            if (_manualAxisGesturePlot is null || _manualAxisGesturePlot == plot)
+                PublishCursorAxis(plot);
+        };
         wpfPlot.Focusable = true;
+        wpfPlot.SizeChanged += (_, _) => UpdateLegendSpace(plot);
 
         AttachPlotInteraction(plot, wpfPlot);
 
 
-        Grid.SetRow(
+        Grid.SetColumn(
             wpfPlot,
             1);
 
-        root.Children.Add(
-            wpfPlot);
+        root.Children.Add(wpfPlot);
+        Grid.SetColumn(plot.CursorLayer, 1);
+        root.Children.Add(plot.CursorLayer);
 
 
         outerBorder.Child = root;
@@ -3915,7 +3854,7 @@ public partial class MainWindow : Window
 
     private FrameworkElement CreateChannelControl(
         PlotDefinition plot,
-        ChannelDefinition channel)
+        ChannelDefinition channel, bool primary, out ComboBox selector)
     {
         var chip = new StackPanel
         {
@@ -3926,7 +3865,7 @@ public partial class MainWindow : Window
 
         var comboBox = new ComboBox
         {
-            DisplayMemberPath = nameof(ChannelInfo.DisplayName),
+            ItemTemplate = (DataTemplate)FindResource("WorkspaceChannel"),
             SelectedValuePath = nameof(ChannelInfo.Id),
             ItemsSource = ChannelRegistry.Instance.AvailablePlotChannels,
             SelectedValue = channel.ChannelId,
@@ -3971,12 +3910,23 @@ public partial class MainWindow : Window
             {
                 channel.ChannelId = channelId;
                 unitText.Text = GetSignalUnit(channelId);
+                UpdateRailLabels(plot);
                 RefreshPlot(plot);
                 ScheduleSessionMemorySave();
             }
         };
 
-        chip.Children.Add(comboBox);
+        selector = comboBox;
+        if (primary)
+        {
+            var label = new ContentControl { Width = 170, ContentTemplate = comboBox.ItemTemplate,
+                VerticalAlignment = VerticalAlignment.Center };
+            label.SetBinding(ContentControl.ContentProperty,
+                new System.Windows.Data.Binding("SelectedItem") { Source = comboBox });
+            label.SetResourceReference(Control.ForegroundProperty, "TextPrimary");
+            chip.Children.Add(label);
+        }
+        else chip.Children.Add(comboBox);
         chip.Children.Add(unitText);
 
         var removeButton = new Button
@@ -4057,7 +4007,7 @@ public partial class MainWindow : Window
             var history = GetHistorySnapshot();
 
             // 手动平移/缩放时不要 Clear+重建，否则像「缩放被锁定」
-            if (_activeManualAxisGestures == 0)
+            if (_manualAxisGesturePlot is null)
             {
                 var rebuild =
                     force
@@ -4071,6 +4021,7 @@ public partial class MainWindow : Window
                         RefreshPlot(plot, history);
                     }
 
+                    AlignCurveRanges();
                     RememberPlotHistoryFingerprint(history);
                     _forcePlotRebuild = false;
                 }
@@ -4177,6 +4128,7 @@ public partial class MainWindow : Window
         PlotDefinition plot)
     {
         RefreshPlot(plot, GetHistorySnapshot());
+        AlignCurveRanges();
     }
 
 
@@ -4196,6 +4148,9 @@ public partial class MainWindow : Window
 
 
         var scottPlot = plot.WpfPlot.Plot;
+        UpdateRailInk(plot);
+        plot.DataRange = null;
+        if (!IsCompareModeActive && plot.RailTitle != null) plot.RailTitle.ToolTip = plot.Name;
         var limits = plot.LockedLimits ?? scottPlot.Axes.GetLimits();
         var follow = FollowMinuteCheckBox.IsChecked == true && CanFollowLastMinute && history.Count > 0;
         if (follow)
@@ -4211,6 +4166,7 @@ public partial class MainWindow : Window
         {
             ApplyDateTimeAxisIfNeeded(plot, selectedXSignal);
             scottPlot.Axes.SetLimitsX(limits.Left, limits.Right);
+            plot.DataRange = (limits.Left, limits.Right);
         }
         plot.WpfPlot.Refresh();
     }
@@ -4233,13 +4189,13 @@ public partial class MainWindow : Window
         plot.LiveSeries = null;
         plot.LiveScatter = null;
         scottPlot.Clear();
-        // Clear cached overlay handles even when an empty/hidden plot returns early.
-        plot.CursorLine = null;
-        plot.CursorReadout = null;
+        // A hidden/empty series can return before ApplyPlotOverlays.
+        plot.CursorLayer?.Update(null, null, null, null);
 
         plot.LastXs = null;
         plot.LastSamples = null;
         plot.LastChannelSeries.Clear();
+        UpdateRailValue(plot, null);
         plot.IsTimeAxis = string.Equals(selectedXSignal, ChannelIds.AxisTime, StringComparison.OrdinalIgnoreCase);
 
         if ((_isOfflineMode || _historyOfflineMode) && _offlineFiles.VisibleCount == 0)
@@ -4434,10 +4390,11 @@ public partial class MainWindow : Window
                     scatter.Color = ScottPlot.Color.FromHex(file.ColorHex);
                     scatter.LegendText =
                         $"{GetSignalDisplayName(channel.ChannelId)} · {file.DisplayName}";
-                    scatter.LineWidth = focused ? 2.8f : 1.2f;
+                    scatter.LinePattern = CurveInk.Pattern(selectedChannels.IndexOf(channel));
+                    scatter.LineWidth = focused ? 2.4f : 1.35f;
                     scatter.MarkerSize = 0;
                     if (!focused)
-                        scatter.Color = ScottPlot.Color.FromHex(file.ColorHex).WithAlpha(0.55);
+                        scatter.Color = ScottPlot.Color.FromHex(file.ColorHex).WithAlpha(0.74);
                 }
             }
 
@@ -4472,9 +4429,9 @@ public partial class MainWindow : Window
             if (useElapsedTime)
             {
                 plot.IsTimeAxis = false;
-                scottPlot.Title(plot.Name);
+                scottPlot.Title("");
                 scottPlot.YLabel("Value");
-                scottPlot.Legend.IsVisible = true;
+                scottPlot.Legend.IsVisible = selectedChannels.Count > 1 || _offlineFiles.Count > 2;
                 ApplyDarkPlotStyle(plot.WpfPlot);
                 ApplyElapsedTimeAxis(plot, "Curves.ElapsedOverlayAxis");
                 var limitXs = double.IsFinite(minX) && double.IsFinite(maxX) ? new[] { minX, maxX } : xs;
@@ -4520,17 +4477,11 @@ public partial class MainWindow : Window
                     $"{GetSignalDisplayName(channel.ChannelId)} " +
                     $"({GetSignalUnit(channel.ChannelId)})";
 
-                scatter.LineWidth = 1;
+                scatter.LineWidth = 1.8f;
                 scatter.MarkerSize = 0;
 
-                // Offline single-file: use chip ColorHex (multi-file branch already colors).
-                // Live/online keeps ScottPlot palette defaults.
-                if (_isOfflineMode && _offlineFiles.Count >= 1)
-                {
-                    var offlineFile = _offlineFiles.Selected ?? _offlineFiles.Primary;
-                    if (offlineFile is not null && !string.IsNullOrWhiteSpace(offlineFile.ColorHex))
-                        scatter.Color = ScottPlot.Color.FromHex(offlineFile.ColorHex);
-                }
+                scatter.Color = ScottPlot.Color.FromHex(ChannelInk(channel.ChannelId));
+                scatter.LinePattern = CurveInk.Pattern(selectedChannels.IndexOf(channel));
 
                 plot.LastChannelSeries.Add(
                     (channel.ChannelId, ys));
@@ -4547,19 +4498,16 @@ public partial class MainWindow : Window
         // 标题 / 坐标轴
         // ========================================================
 
-        scottPlot.Title(
-            plot.Name);
+        scottPlot.Title("");
 
 
         scottPlot.XLabel(
             GetAxisLabel(selectedXSignal));
 
 
-        scottPlot.YLabel(
-            "Value");
-
-
-        scottPlot.Legend.IsVisible = true;
+        scottPlot.YLabel("");
+        scottPlot.Legend.IsVisible = selectedChannels.Count > 1 ||
+            ((_isOfflineMode || _historyOfflineMode) && _offlineFiles.Count > 2);
 
 
         // ScottPlot 5 的 Clear() 会把样式复位，
@@ -4612,19 +4560,18 @@ public partial class MainWindow : Window
         {
             chart.Clear();
             ClearCompareEdgeLegend(chart);
-            plot.CursorLine = null;
-            plot.CursorReadout = null;
             plot.IsTimeAxis = true;
             plot.LiveScatter = chart.Add.Scatter(series.X, series.Y);
-            plot.LiveScatter.LineWidth = 1;
+            plot.LiveScatter.LineWidth = 1.8f;
             plot.LiveScatter.MarkerSize = 0;
-            chart.Legend.IsVisible = true;
+            chart.Legend.IsVisible = false;
             ApplyDarkPlotStyle(control);
             ApplyDateTimeAxisIfNeeded(plot, ChannelIds.AxisTime);
         }
-        chart.Title(plot.Name);
+        chart.Title("");
         chart.XLabel(GetAxisLabel(ChannelIds.AxisTime));
-        chart.YLabel("Value");
+        chart.YLabel("");
+        plot.LiveScatter.Color = ScottPlot.Color.FromHex(ChannelInk(channelId));
         plot.LiveScatter.LegendText = $"{GetSignalDisplayName(channelId)} ({GetSignalUnit(channelId)})";
         plot.LastXs = series.X.ToArray();
         plot.LastSamples = series.Samples.ToArray();
@@ -4649,8 +4596,8 @@ public partial class MainWindow : Window
         if (plot.WpfPlot is null)
             return;
 
-        plot.WpfPlot.Plot.Title(
-            plot.Name);
+        UpdateRailLabels(plot);
+        plot.WpfPlot.Plot.Title("");
 
         plot.WpfPlot.Refresh();
     }
@@ -4682,55 +4629,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Playback changes only the cursor. Rebuilding every gate, run annotation
-        // and selection overlay at 30 Hz needlessly blocks the map message producer.
-        if (_playbackApplying && cursorX is double playbackX)
+        // Pointer motion and playback change only the cursor, never the underlying trace.
+        if (source is not null && (_playbackApplying || source.IsDraggingCursor))
         {
             foreach (var plot in _plots)
-            {
-                if (plot.WpfPlot is null)
-                    continue;
-                if (plot.CursorLine is null)
-                    ApplyPlotOverlays(plot);
-                else
-                {
-                    plot.CursorLine.X = playbackX;
-                    if (plot.CursorReadout is not null)
-                        plot.CursorReadout.Text = BuildCursorReadout(plot, playbackX);
-                }
-                plot.WpfPlot.Refresh();
-            }
-            return;
-        }
-
-        // While dragging: only move the yellow VerticalLine (gates/KML stay put).
-        var dragging = false;
-        foreach (var plot in _plots)
-        {
-            if (plot.IsDraggingCursor)
-            {
-                dragging = true;
-                break;
-            }
-        }
-
-        if (dragging && cursorX is double cx)
-        {
-            foreach (var plot in _plots)
-            {
-                if (plot.WpfPlot is null)
-                    continue;
-                if (plot.CursorLine is not null)
-                {
-                    plot.CursorLine.X = cx;
-                    plot.WpfPlot.Refresh();
-                }
-                else
-                {
-                    ApplyPlotOverlays(plot);
-                    plot.WpfPlot.Refresh();
-                }
-            }
+                UpdateCurveCursor(plot);
+            PublishCursorAxis(source);
             SyncPlaybackFromCursor();
             return;
         }
@@ -4815,81 +4719,45 @@ public partial class MainWindow : Window
     }
 
 
+    private void BeginCurveDrag(PlotDefinition plot, double x)
+    {
+        plot.IsDraggingCursor = true;
+        SetSharedCursor(x, plot);
+        ScheduleCursorMapUpdate();
+    }
+
+    private void FinishCurveDrag(PlotDefinition plot, double? finalX)
+    {
+        if (!plot.IsDraggingCursor) return;
+        if (finalX is double x)
+            SetSharedCursor(x, plot);
+        plot.IsDraggingCursor = false;
+        if (plot.WpfPlot?.IsMouseCaptured == true)
+            plot.WpfPlot.ReleaseMouseCapture();
+        FlushCursorMapUpdate();
+    }
+
     private void AttachPlotInteraction(
         PlotDefinition plot,
         ScottPlot.WPF.WpfPlot wpfPlot)
     {
-        ConfigurePlotMouseBindings(wpfPlot);
-
-        wpfPlot.PreviewMouseWheel += (_, e) =>
-        {
-            // Default: scroll the plot list. Zoom only after the plot is clicked/focused.
-            if (!wpfPlot.IsKeyboardFocused)
-            {
-                if (PlotScrollViewer is not null)
-                {
-                    var next = PlotScrollViewer.VerticalOffset - e.Delta;
-                    if (next < 0)
-                        next = 0;
-                    else if (next > PlotScrollViewer.ScrollableHeight)
-                        next = PlotScrollViewer.ScrollableHeight;
-
-                    PlotScrollViewer.ScrollToVerticalOffset(next);
-                }
-
-                e.Handled = true;
-                return;
-            }
-
-            // Focused plot: apply ScottPlot-style wheel zoom around the cursor.
-            SuspendAutoScaleForUserInteraction(plot);
-
-            var pixel = wpfPlot.GetPlotPixelPosition(e);
-            const double zoomFraction = 0.15;
-            var zoomIn = 1 + zoomFraction;
-            var zoomOut = 1 / zoomIn;
-            var frac = e.Delta > 0 ? zoomIn : zoomOut;
-            ScottPlot.Interactivity.MouseAxisManipulation.MouseWheelZoom(
-                wpfPlot.Plot,
-                frac,
-                frac,
-                pixel,
-                ChangeOpposingAxesTogether: false);
-
-            var limits = wpfPlot.Plot.Axes.GetLimits();
-            if (!double.IsInfinity(limits.Left) &&
-                !double.IsInfinity(limits.Right) &&
-                !double.IsNaN(limits.Left) &&
-                !double.IsNaN(limits.Right) &&
-                limits.Right > limits.Left)
-            {
-                plot.LockedLimits = limits;
-            }
-
-            // Keep siblings on the same X so yellow cursors stay screen-aligned.
-            SyncSharedXAxis(plot);
-
-            wpfPlot.Refresh();
-            e.Handled = true;
-        };
+        ConfigurePlotMouseBindings(wpfPlot, PlotScrollViewer);
 
         wpfPlot.MouseDown += (_, e) =>
         {
-            Keyboard.Focus(wpfPlot);
-
             if (e.ChangedButton == MouseButton.Middle ||
                 e.ChangedButton == MouseButton.Right)
             {
+                Keyboard.Focus(wpfPlot);
                 // 立刻取消 Auto，并在手势期间跳过 RefreshPlot
                 SuspendAutoScaleForUserInteraction(plot);
                 BeginManualAxisGesture(plot);
-                return;
             }
+        };
 
-            if (e.ChangedButton != MouseButton.Left)
-                return;
-
-
+        wpfPlot.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            Keyboard.Focus(wpfPlot);
             var x = GetPlotMouseX(wpfPlot, e);
             if (x is null)
                 return;
@@ -4916,36 +4784,56 @@ public partial class MainWindow : Window
             }
             else
             {
-                plot.IsDraggingCursor = true;
-                // Shared yellow scrubber: same X on every plot.
-                SetSharedCursor(x, plot);
-                // 左键专用于光标，避免与其它左键交互抢事件
+                // Capture the pointer across plot boundaries and keep ScottPlot out of the left drag.
+                wpfPlot.CaptureMouse();
+                BeginCurveDrag(plot, x.Value);
                 e.Handled = true;
+                return;
             }
 
             UpdateNumericDisplay();
         };
 
-        wpfPlot.MouseMove += (_, e) =>
+        wpfPlot.PreviewMouseMove += (_, e) =>
         {
-            if (e.MiddleButton == MouseButtonState.Pressed ||
-                e.RightButton == MouseButtonState.Pressed)
+            if (!plot.IsDraggingCursor) return;
+            e.Handled = true;
+            var x = GetPlotMouseX(wpfPlot, e);
+            if (e.LeftButton != MouseButtonState.Pressed)
             {
-                SyncSharedXAxis(plot);
-            }
-
-            if (plot.IsDraggingCursor &&
-                e.LeftButton == MouseButtonState.Pressed)
-            {
-                var cx = GetPlotMouseX(wpfPlot, e);
-                if (cx is null)
-                    return;
-
-                SetSharedCursor(cx, plot);
-                ScheduleCursorMapUpdate();
-                e.Handled = true;
+                FinishCurveDrag(plot, x);
                 return;
             }
+            if (x is not double cx || cx == plot.CursorX) return;
+            SetSharedCursor(cx, plot);
+            ScheduleCursorMapUpdate();
+        };
+
+        wpfPlot.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (!plot.IsDraggingCursor) return;
+            FinishCurveDrag(plot, GetPlotMouseX(wpfPlot, e));
+            e.Handled = true;
+        };
+        wpfPlot.LostMouseCapture += (_, _) =>
+        {
+            if (!wpfPlot.IsMouseCaptured)
+                FinishCurveDrag(plot, null);
+            if (_manualAxisGesturePlot != plot) return;
+            // ScottPlot can release capture before handling its final mouse-up.
+            // Let that event finish first, but also recover from interrupted drags.
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (_manualAxisGesturePlot == plot && !wpfPlot.IsMouseCaptureWithin)
+                    EndManualAxisGesture();
+            }, System.Windows.Threading.DispatcherPriority.Input);
+        };
+
+        wpfPlot.MouseMove += (_, e) =>
+        {
+            if (_manualAxisGesturePlot == plot &&
+                (e.MiddleButton == MouseButtonState.Pressed || e.RightButton == MouseButtonState.Pressed))
+                SyncSharedXAxis(plot);
 
             if (!plot.IsSelectingRange ||
                 e.LeftButton != MouseButtonState.Pressed)
@@ -4966,24 +4854,12 @@ public partial class MainWindow : Window
             if (e.ChangedButton == MouseButton.Middle ||
                 e.ChangedButton == MouseButton.Right)
             {
-                EndManualAxisGesture();
+                if (_manualAxisGesturePlot == plot) EndManualAxisGesture();
                 return;
             }
 
             if (e.ChangedButton != MouseButton.Left)
                 return;
-
-            if (plot.IsDraggingCursor)
-            {
-                plot.IsDraggingCursor = false;
-                var cx = GetPlotMouseX(wpfPlot, e);
-                if (cx is not null)
-                    SetSharedCursor(cx, plot);
-
-                FlushCursorMapUpdate();
-                e.Handled = true;
-                return;
-            }
 
             if (!plot.IsSelectingRange)
                 return;
@@ -5020,14 +4896,12 @@ public partial class MainWindow : Window
 
         wpfPlot.MouseLeave += (_, _) =>
         {
-            // 拖出控件时也结束手势，避免计数卡死导致曲线永不刷新
-            if (_activeManualAxisGestures > 0)
+            // 子控件仍捕获鼠标时，跨过绘图区边缘也继续拖动。
+            if (_manualAxisGesturePlot == plot && !wpfPlot.IsMouseCaptureWithin)
                 EndManualAxisGesture();
 
-            if (plot.IsDraggingCursor)
-            {
-                plot.IsDraggingCursor = false;
-            }
+            if (!wpfPlot.IsMouseCaptured)
+                FinishCurveDrag(plot, null);
 
             if (!plot.IsSelectingRange)
                 return;
@@ -5048,6 +4922,8 @@ public partial class MainWindow : Window
 
             if (e.Key != Key.Escape)
                 return;
+
+            FinishCurveDrag(plot, null);
 
             if (_playback.IsPlaying)
             {
@@ -5073,8 +4949,8 @@ public partial class MainWindow : Window
     /// 左键 = 竖线光标；中键 = 平移；右键 = 缩放（保持 ScottPlot 默认右键拖拽缩放）。
     /// 关掉默认「中键单击自动缩放 / 中键拖拽缩放矩形」，否则拖动像被锁死。
     /// </summary>
-    private static void ConfigurePlotMouseBindings(
-        ScottPlot.WPF.WpfPlot wpfPlot)
+    internal static void ConfigurePlotMouseBindings(
+        ScottPlot.WPF.WpfPlot wpfPlot, ScrollViewer plotList)
     {
         var processor = wpfPlot.UserInputProcessor;
 
@@ -5084,8 +4960,16 @@ public partial class MainWindow : Window
         // 中键默认：单击 Autoscale、拖拽 ZoomRectangle —— 正是「缩放被锁定」的来源
         processor.RemoveAll<ScottPlot.Interactivity.UserActionResponses.MouseDragZoomRectangle>();
         processor.RemoveAll<ScottPlot.Interactivity.UserActionResponses.SingleClickAutoscale>();
-        // Wheel zoom is handled manually only when the plot has keyboard focus
+        // Even after a click, the wheel belongs to the list. Consume it at both
+        // ends as well, without changing auto-scale, follow mode or axis limits.
         processor.RemoveAll<ScottPlot.Interactivity.UserActionResponses.MouseWheelZoom>();
+        wpfPlot.PreviewMouseWheel += (_, e) =>
+        {
+            e.Handled = true;
+            if (plotList.ScrollableHeight > 0)
+                plotList.ScrollToVerticalOffset(Math.Clamp(
+                    plotList.VerticalOffset - e.Delta, 0, plotList.ScrollableHeight));
+        };
         processor.DoubleLeftClickBenchmark(false);
 
         // 中键拖拽 = 平移
@@ -5100,86 +4984,91 @@ public partial class MainWindow : Window
 
     private void BeginManualAxisGesture(PlotDefinition plot)
     {
+        if (_manualAxisGesturePlot == plot) return;
+        if (_manualAxisGesturePlot is not null) EndManualAxisGesture();
         _manualAxisGesturePlot = plot;
-        _activeManualAxisGestures++;
+        foreach (var row in _plots)
+            if (row.WpfPlot is { } view && IsCurveInView(view))
+                _gesturePreview.Show(view.Plot, view.ActualWidth);
     }
-
 
     private void EndManualAxisGesture()
     {
-        if (_activeManualAxisGestures > 0)
-            _activeManualAxisGestures--;
+        if (_manualAxisGesturePlot is not { } source) return;
+        _gesturePreview.Restore();
+        SyncSharedXAxis(source);
+        _manualAxisGesturePlot = null;
+        // Rebuild from the full history on the next UI tick, even for unchanged files.
+        _forcePlotRebuild = true;
+        foreach (var row in _plots)
+            if (row.WpfPlot is { } view && IsCurveInView(view)) view.Refresh();
+    }
 
-        // 手势结束立刻锁定当前轴范围，避免下一帧 Refresh 读到被冲掉的 GetLimits
-        if (_activeManualAxisGestures == 0)
+    private bool IsCurveInView(ScottPlot.WPF.WpfPlot view)
+    {
+        double height = PlotScrollViewer.ViewportHeight;
+        if (!view.IsVisible || height <= 0) return false;
+        double top = view.TranslatePoint(new Point(), PlotScrollViewer).Y;
+        if (top >= height || top + view.ActualHeight <= 0) return false;
+        if (top >= 0 && top + view.ActualHeight <= height) return true;
+        // A clipped row may expose only the padding above or below its grid.
+        return !PlotViewport.TryGet(view, PlotScrollViewer, out var viewport) ||
+               (viewport.Bounds.Top < height && viewport.Bounds.Bottom > 0);
+    }
+
+    // Downsampling, missing channels and per-run filtering may yield different extrema.
+    // Share their union on auto-fit, and the existing viewport on a manual X lock.
+    private void AlignCurveRanges()
+    {
+        double left = double.PositiveInfinity, right = double.NegativeInfinity;
+        foreach (var plot in _plots)
         {
-            if (_manualAxisGesturePlot is not null)
-                SyncSharedXAxis(_manualAxisGesturePlot);
-            _manualAxisGesturePlot = null;
-            CaptureLockedLimitsFromPlots();
-            // 视野变了但样本指纹可能未变：强制下一拍按新可见窗降采样
-            _forcePlotRebuild = true;
+            if (plot.DataRange is not { } range || !double.IsFinite(range.Left) ||
+                !double.IsFinite(range.Right) || range.Right <= range.Left) continue;
+            left = Math.Min(left, range.Left);
+            right = Math.Max(right, range.Right);
+            if (XAxisAutoScaleCheckBox.IsChecked != true) break;
+        }
+        if (left >= right) return;
+        foreach (var plot in _plots)
+        {
+            if (plot.WpfPlot is not { } view) continue;
+            var limits = view.Plot.Axes.GetLimits();
+            if (left == limits.Left && right == limits.Right) continue;
+            view.Plot.Axes.SetLimitsX(left, right);
+            if (plot.LockedLimits is { } held)
+                plot.LockedLimits = new ScottPlot.AxisLimits(left, right, held.Bottom, held.Top);
+            view.Refresh();
         }
     }
 
-
-    /// <summary>
-    /// Copy source plot X limits (Left/Right) to every other plot; keep each plot's Y.
-    /// Updates LockedLimits so 10 Hz refresh and yellow cursors stay X-aligned.
-    /// </summary>
     private void SyncSharedXAxis(PlotDefinition source)
     {
-        if (_syncingSharedX || source.WpfPlot is null || _plots.Count < 2)
+        if (_syncingSharedX || source.WpfPlot is null) return;
+        var src = source.WpfPlot.Plot.Axes.GetLimits();
+        if (!double.IsFinite(src.Left) || !double.IsFinite(src.Right) || src.Right <= src.Left)
             return;
-
-        var srcLimits = source.WpfPlot.Plot.Axes.GetLimits();
-        if (double.IsInfinity(srcLimits.Left) ||
-            double.IsInfinity(srcLimits.Right) ||
-            double.IsNaN(srcLimits.Left) ||
-            double.IsNaN(srcLimits.Right) ||
-            srcLimits.Right <= srcLimits.Left)
-        {
-            return;
-        }
 
         _syncingSharedX = true;
         try
         {
-            source.LockedLimits = srcLimits;
-
-            foreach (var plot in _plots)
+            source.LockedLimits = src;
+            source.DataRange = (src.Left, src.Right);
+            foreach (var row in _plots)
             {
-                if (plot.WpfPlot is null)
-                    continue;
+                if (row == source || row.WpfPlot is not { } view) continue;
+                var current = view.Plot.Axes.GetLimits();
+                bool changed = current.Left != src.Left || current.Right != src.Right;
+                var limits = new ScottPlot.AxisLimits(src.Left, src.Right, current.Bottom, current.Top);
+                row.LockedLimits = limits;
+                row.DataRange = (src.Left, src.Right);
+                if (!changed) continue;
 
-                if (ReferenceEquals(plot, source))
-                {
-                    ApplyPlotOverlays(plot);
-                    continue;
-                }
-
-                var cur = plot.WpfPlot.Plot.Axes.GetLimits();
-                var bottom = cur.Bottom;
-                var top = cur.Top;
-                if (double.IsInfinity(bottom) || double.IsInfinity(top) ||
-                    double.IsNaN(bottom) || double.IsNaN(top) || top <= bottom)
-                {
-                    bottom = srcLimits.Bottom;
-                    top = srcLimits.Top;
-                }
-
-                plot.WpfPlot.Plot.Axes.SetLimits(
-                    srcLimits.Left,
-                    srcLimits.Right,
-                    bottom,
-                    top);
-                plot.LockedLimits = new ScottPlot.AxisLimits(
-                    srcLimits.Left,
-                    srcLimits.Right,
-                    bottom,
-                    top);
-                ApplyPlotOverlays(plot);
-                plot.WpfPlot.Refresh();
+                // The annotations are already in data coordinates. A viewport
+                // change does not invalidate gates, run spans, cut marks or cursor data.
+                view.Plot.Axes.SetLimitsX(src.Left, src.Right);
+                if (_manualAxisGesturePlot is null || IsCurveInView(view))
+                    view.Refresh();
             }
         }
         finally
@@ -5484,6 +5373,8 @@ public partial class MainWindow : Window
 
     private void PlaybackTimer_Tick(object? sender, EventArgs e)
     {
+        // A playing file must not pull the pointer back between drag events.
+        if (_cursorSourcePlot?.IsDraggingCursor == true) return;
         _playback.Tick(PlaybackWallMs());
         ApplyPlaybackCursor(animateMap: _playback.IsPlaying);
         RefreshPlaybackBarPosition();
@@ -5781,6 +5672,8 @@ public partial class MainWindow : Window
         try
         {
             var pos = e.GetPosition(wpfPlot);
+            if (PlotViewport.TryGet(wpfPlot, wpfPlot, out var view))
+                return view.UnprojectX(pos.X);
             var pixel = new ScottPlot.Pixel(
                 (float)(pos.X * wpfPlot.DisplayScale),
                 (float)(pos.Y * wpfPlot.DisplayScale));
@@ -5889,6 +5782,7 @@ public partial class MainWindow : Window
         }
 
         scottPlot.Axes.SetLimits(left, right, bottom, top);
+        plot.DataRange = (left, right);
 
         // Auto 全关时锁定当前范围，供下一帧 10Hz Refresh 使用
         if (!autoX && !autoY)
@@ -5941,6 +5835,9 @@ public partial class MainWindow : Window
         }
 
         // DateTimeTicksBottom 会把刻度字重置成黑色，必须再刷浅色
+        // Replacing the ScottPlot axis also replaces its label.
+        if (plot.WpfPlot.Plot.Axes.Bottom.TickGenerator is not ElapsedTimeTickGenerator)
+            plot.WpfPlot.Plot.XLabel(GetAxisLabel(selectedXSignal));
         ApplyAxisLabelColors(plot.WpfPlot.Plot);
     }
 
@@ -6056,6 +5953,7 @@ public partial class MainWindow : Window
         var history = GetHistorySnapshot();
         foreach (var plot in _plots)
             RefreshPlot(plot, history);
+        AlignCurveRanges();
     }
 
     private bool IsCompareModeActive => _compareRuns.Count >= 2;
@@ -6104,7 +6002,7 @@ public partial class MainWindow : Window
     {
         if (plot.WpfPlot is null) return;
         ApplyDarkPlotStyle(plot.WpfPlot);
-        scottPlot.Title(plot.Name + " — Compare");
+        scottPlot.Title("");
         var xSignal = XAxisSelector.SelectedValue as string ?? ChannelIds.AxisTime;
         var useTimestampTime = string.Equals(
             xSignal, ChannelIds.AxisTime, StringComparison.OrdinalIgnoreCase);
@@ -6119,7 +6017,7 @@ public partial class MainWindow : Window
             : useRelativeElapsed
                 ? "Lap elapsed (s)"
             : useRelativeDistance
-                ? "Lap distance (m)"
+                ? (Loc.Language == Loc.ZhCn ? "单圈距离 (m)" : "Lap distance (m)")
                 : GetAxisLabel(xSignal));
         scottPlot.YLabel("Value");
 
@@ -6128,6 +6026,9 @@ public partial class MainWindow : Window
         else
         {
             scottPlot.Axes.NumericTicksBottom();
+            scottPlot.XLabel(useRelativeDistance
+                ? (Loc.Language == Loc.ZhCn ? "单圈距离 (m)" : "Lap distance (m)")
+                : GetAxisLabel(xSignal));
             ApplyAxisLabelColors(scottPlot);
         }
 
@@ -6187,6 +6088,7 @@ public partial class MainWindow : Window
 
                 var scatter = scottPlot.Add.Scatter(xs.ToArray(), ys.ToArray());
                 scatter.Color = ScottPlot.Color.FromHex(colorHex);
+                scatter.LinePattern = CurveInk.Pattern(channels.IndexOf(channel));
                 scatter.LineWidth = 2f;
                 scatter.MarkerSize = 0;
                 var chName = GetSignalDisplayName(channel.ChannelId);
@@ -6204,6 +6106,7 @@ public partial class MainWindow : Window
         // Legend outside the data area (right edge) so it never covers traces.
         // Remove prior LegendPanels — Clear() does not, and rebuilds would stack them.
         ApplyCompareEdgeLegend(scottPlot);
+        UpdateLegendSpace(plot);
 
         // Respect Auto X/Y + LockedLimits (same as normal mode). Never force-fit every frame.
         if (minX > maxX)
@@ -6226,6 +6129,19 @@ public partial class MainWindow : Window
     /// <summary>
     /// Place compare legend on the figure's right edge (outside data area).
     /// </summary>
+    private static void UpdateLegendSpace(PlotDefinition plot)
+    {
+        if (plot.WpfPlot is not { } view) return;
+        foreach (var legend in view.Plot.Axes.GetPanels().OfType<ScottPlot.Panels.LegendPanel>())
+        {
+            // Never take the entire plot away when docking in a narrow column.
+            legend.IsVisible = view.ActualWidth >= 480;
+            if (plot.RailTitle != null)
+                plot.RailTitle.ToolTip = string.Join("\n", view.Plot.GetPlottables()
+                    .OfType<ScottPlot.Plottables.Scatter>().Select(line => line.LegendText));
+        }
+    }
+
     private static void ApplyCompareEdgeLegend(ScottPlot.Plot scottPlot)
     {
         foreach (var panel in scottPlot.Axes.GetPanels())
@@ -6236,6 +6152,8 @@ public partial class MainWindow : Window
 
         scottPlot.HideLegend();
         var legend = scottPlot.ShowLegend(ScottPlot.Edge.Right);
+        // Different channel names must not shift the time grid between compare rows.
+        legend.MinimumSize = legend.MaximumSize = 205;
         legend.Legend.FontSize = 10;
         legend.Legend.FontColor = ThemeBrushes.ScottPlot("TextBright", "#C3CBD8");
         legend.Legend.BackgroundColor = ThemeBrushes.ScottPlot("PanelBackground", "#12171E").WithAlpha(0.88);
@@ -6297,6 +6215,8 @@ public partial class MainWindow : Window
             v2.LineWidth = 1.5f;
             v2.LinePattern = ScottPlot.LinePattern.DenselyDashed;
 
+            // A selected trial already has its detail in the results pane.
+            if (plot != _plots.FirstOrDefault()) continue;
             var labelText = string.IsNullOrWhiteSpace(annotated.SourceLabel)
                 ? $"Run {run.RunNumber}"
                 : $"{annotated.SourceLabel} · Run {run.RunNumber}";
@@ -6393,39 +6313,35 @@ public partial class MainWindow : Window
             }
         }
 
-        // 竖向光标
-        plot.CursorLine = null;
-        plot.CursorReadout = null;
-        if (plot.CursorX is double cursorX)
-        {
-            var vLine = scottPlot.Add.VerticalLine(cursorX);
-            vLine.LineColor =
-                ThemeBrushes.ScottPlot("AccentBrush");
-            vLine.LineWidth = 1.5f;
-            vLine.LinePattern = ScottPlot.LinePattern.Solid;
-            plot.CursorLine = vLine;
+        UpdateCurveCursor(plot);
+    }
 
-            var readout = BuildCursorReadout(plot, cursorX);
-            if (!string.IsNullOrEmpty(readout))
+    private void UpdateCurveCursor(PlotDefinition plot)
+    {
+        var x = plot.CursorX;
+        var y = UpdateRailValue(plot, x);
+        var readout = x.HasValue && plot.LastChannelSeries.Count > 1
+            ? BuildCursorReadout(plot, x.Value) : null;
+        plot.CursorLayer?.Update(x, IsCompareModeActive ? null : y,
+            plot.RailInk is { Length: > 0 } ? plot.RailValue?.Foreground : null, readout);
+    }
+
+    private void PublishCursorAxis(PlotDefinition plot)
+    {
+        if (plot.WpfPlot is not { } view) return;
+        var x = IsCompareModeActive ? null : plot.CursorX;
+        var label = "";
+        if (x is double value)
+        {
+            if (view.Plot.Axes.Bottom.TickGenerator is ElapsedTimeTickGenerator)
             {
-                var anno = scottPlot.Add.Annotation(
-                    readout,
-                    ScottPlot.Alignment.UpperLeft);
-                plot.CursorReadout = anno;
-                anno.LabelFontSize = 18;
-                anno.LabelFontColor =
-                    ThemeBrushes.ScottPlot("AccentBrush");
-                anno.LabelBackgroundColor =
-                    ThemeBrushes.ScottPlot("CardBackground").WithAlpha(0.72);
-                anno.LabelBorderColor =
-                    ThemeBrushes.ScottPlot("BorderBrushSoft");
-                anno.LabelBorderWidth = 1;
-                anno.LabelShadowColor =
-                    ScottPlot.Colors.Transparent;
-                anno.OffsetX = 10;
-                anno.OffsetY = 10;
+                var limits = view.Plot.Axes.GetLimits();
+                label = ElapsedTimeAxisFormat.ForCursorBadge(limits.Left, limits.Right).Format(value);
             }
+            else
+                label = FormatAxisValue(value, plot).Replace("X = ", "").Split(" (")[0];
         }
+        SharedXAxis.Publish(view, x, label);
     }
 
     private void DrawKmlEditMarks(PlotDefinition plot, ScottPlot.Plot scottPlot)
@@ -6629,12 +6545,9 @@ public partial class MainWindow : Window
         }
 
         var index = FindNearestIndex(plot.LastXs, cursorX);
-        var xAt = plot.LastXs[index];
 
-        var lines = new List<string>
-        {
-            FormatAxisValue(xAt, plot)
-        };
+
+        var lines = new List<string>();
 
         foreach (var (signal, ys) in plot.LastChannelSeries)
         {
@@ -6738,9 +6651,11 @@ public partial class MainWindow : Window
     private static string GetAxisLabel(string channelId)
     {
         if (string.Equals(channelId, ChannelIds.AxisTime, StringComparison.OrdinalIgnoreCase))
-            return "Time (Beijing)";
+            return Loc.Language == Loc.ZhCn ? "时间（北京时间）" : "Time (Beijing)";
 
-        return $"{GetSignalDisplayName(channelId)} ({GetSignalUnit(channelId)})";
+        var name = ChannelCaption.Text(channelId, GetSignalDisplayName(channelId));
+        var unit = GetSignalUnit(channelId);
+        return string.IsNullOrEmpty(unit) ? name : $"{name} ({unit})";
     }
 
 
@@ -7015,6 +6930,7 @@ public partial class MainWindow : Window
         ScottPlot.AxisLimits previousLimits,
         IReadOnlyList<LivePlotLayer> layers)
     {
+        if (plot.WpfPlot is null) return;
         if (selectedChannels.Count == 0)
         {
             scottPlot.Title($"{plot.Name} - No Channel");
@@ -7042,8 +6958,9 @@ public partial class MainWindow : Window
                 sample => GetAxisValue(sample, selectedXSignal));
             minX = Math.Min(minX, axis.Min);
             maxX = Math.Max(maxX, axis.Max);
-            foreach (var channel in selectedChannels)
+            for (var channelIndex = 0; channelIndex < selectedChannels.Count; channelIndex++)
             {
+                var channel = selectedChannels[channelIndex];
                 var (xs, ys) = axis.BuildSeries(
                     sample => GetSignalValue(sample, channel.ChannelId),
                     previousLimits.Left,
@@ -7062,7 +6979,8 @@ public partial class MainWindow : Window
                 scatter.Color = layer.IsFocus ? color : color.WithAlpha(0.55);
                 scatter.LegendText =
                     $"{GetSignalDisplayName(channel.ChannelId)} · {layer.Label}";
-                scatter.LineWidth = layer.IsFocus ? 2.8f : 1.2f;
+                scatter.LinePattern = CurveInk.Pattern(channelIndex);
+                scatter.LineWidth = layer.IsFocus ? 2.4f : 1.35f;
                 scatter.MarkerSize = 0;
             }
         }
@@ -7121,7 +7039,7 @@ public partial class MainWindow : Window
             plot.LastSamples = null;
         }
 
-        scottPlot.Title(plot.Name);
+        scottPlot.Title("");
         scottPlot.XLabel(GetAxisLabel(selectedXSignal));
         scottPlot.YLabel("Value");
         scottPlot.Legend.IsVisible = true;
@@ -8379,6 +8297,8 @@ public partial class MainWindow : Window
     private void RefreshRemoteRecordButtons()
     {
         var on = _dataSourceSession.Remotes.Any(r => r.State == DataSourceState.Connected);
+        if (AllRecordMenu is not null)
+            AllRecordMenu.IsEnabled = !_remoteRecordTransition && (on || _multiDeviceRecording.IsRecording);
         if (RemoteRecordStartButton is not null)
             RemoteRecordStartButton.IsEnabled = on && !_remoteRecordTransition && !_multiDeviceRecording.IsClosing;
         if (RemoteRecordStopButton is not null)
@@ -8672,9 +8592,17 @@ public partial class MainWindow : Window
         var enriched = MathsEnricher.ApplyOne(
             sample,
             MathsChannelStore.Instance.Definitions);
-        DashboardPanelControl.ApplyLiveSample(
-            enriched,
-            cursorFrozen: cursorSample is not null);
+        var track = (_offlineFiles.Selected ?? _offlineFiles.Primary)?.Samples;
+        string cursorLabel = "";
+        double progress = 0;
+        if (cursorSample is not null && _isOfflineMode && track is { Count: > 1 })
+        {
+            var elapsed = Math.Max(0, sample.Timestamp - track[0].Timestamp);
+            progress = (double)elapsed / Math.Max(1, track[^1].Timestamp - track[0].Timestamp);
+            var tenths = (long)Math.Round(elapsed / 100.0);
+            cursorLabel = $"{tenths / 600}:{tenths / 10 % 60:00}.{tenths % 10}";
+        }
+        DashboardPanelControl.ApplyLiveSample(enriched, cursorSample is not null, cursorLabel, progress);
 
         // Multi-vehicle summary: offline files OR live GSpot roster.
         if (_isOfflineMode && _offlineFiles.Count > 0)
@@ -8922,9 +8850,9 @@ public partial class MainWindow : Window
             {
                 ConnectionStatusText.Text =
                     _offlineFiles.Count > 0
-                        ? Loc.T("Status.OfflineFiles", _offlineFiles.Count)
+                        ? Loc.T("Toolbar.OfflineState")
                         : Loc.T("Status.Offline");
-                ConnectionStatusText.ToolTip = Loc.T("Status.OfflineTip");
+                ConnectionStatusText.ToolTip = Loc.T("Status.OfflineFiles", _offlineFiles.Count);
             }
 
             if (ConnectionDot is not null)
@@ -9352,10 +9280,7 @@ public partial class MainWindow : Window
         /// <summary>光标 X（与当前轴同一单位；Time 轴为 OADate）。</summary>
         public double? CursorX { get; set; }
 
-        /// <summary>Yellow scrubber line — mutated in place while dragging.</summary>
-        public ScottPlot.Plottables.VerticalLine? CursorLine { get; set; }
-
-        public ScottPlot.Plottables.Annotation? CursorReadout { get; set; }
+        public CurveCursorLayer? CursorLayer { get; set; }
 
         /// <summary>横向选区起止（可空表示无选区）。</summary>
         public double? SelectionX1 { get; set; }
@@ -9373,6 +9298,11 @@ public partial class MainWindow : Window
         /// <summary>曲线标题栏 Auto Y 复选框，便于手动缩放时同步关闭。</summary>
         public CheckBox? AutoScaleYCheckBox { get; set; }
 
+        public Button? EditButton { get; set; }
+        public TextBlock? RailTitle { get; set; }
+        public string? RailInk { get; set; }
+        public TextBlock? RailValue { get; set; }
+        public TextBlock? RailUnit { get; set; }
         public TextBlock? NameLabel { get; set; }
         public Button? AddChannelButton { get; set; }
         public Button? AddPlotButton { get; set; }
@@ -9382,6 +9312,7 @@ public partial class MainWindow : Window
         /// Auto 关闭时锁定的轴范围；10Hz Refresh 不得从数据重算覆盖。
         /// </summary>
         public ScottPlot.AxisLimits? LockedLimits { get; set; }
+        public (double Left, double Right)? DataRange { get; set; }
 
         /// <summary>最近一次绘制的 X / 各通道 Y，供光标插值。</summary>
         public LiveCurveSeries? LiveSeries { get; set; }
@@ -9447,8 +9378,6 @@ public partial class MainWindow : Window
         if (_restoringSession)
             return;
 
-        CapturePlotRowHeightsFromContainer();
-
         var snap = new SessionMemorySnapshot
         {
             IsOfflineMode = _isOfflineMode,
@@ -9477,6 +9406,7 @@ public partial class MainWindow : Window
             if (!snap.FileColors.ContainsKey(kv.Key))
                 snap.FileColors[kv.Key] = kv.Value;
         }
+        snap.SingleFileColorOverrides = _singleFileColorOverrides.Where(snap.FileColors.ContainsKey).ToList();
         foreach (var kv in _fileVisibilityMemory)
             snap.FileVisibility.TryAdd(kv.Key, kv.Value);
 
@@ -9556,6 +9486,9 @@ public partial class MainWindow : Window
                         _fileColorMemory[kv.Key] = kv.Value;
                 }
             }
+
+            if (snap.SingleFileColorOverrides != null)
+                _singleFileColorOverrides.UnionWith(snap.SingleFileColorOverrides.Where(p => !string.IsNullOrEmpty(p) && _fileColorMemory.ContainsKey(p)));
 
             foreach (var pair in snap.FileVisibility)
                 if (!string.IsNullOrWhiteSpace(pair.Key))

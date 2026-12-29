@@ -55,6 +55,14 @@ public static class AppearanceService
         PreferencesChanged?.Invoke(null, EventArgs.Empty);
     }
 
+    public static void SetWorkspaceMaterial(string material, bool persist = true)
+    {
+        _prefs.WorkspaceMaterial = ThemeManager.NormalizeMaterial(material);
+        ThemeManager.RefreshMaterial();
+        if (persist)
+            Persist();
+    }
+
     public static void SetMapBasemap(bool enabled, bool persist = true)
     {
         _prefs.Map.BasemapEnabled = enabled;

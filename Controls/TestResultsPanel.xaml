@@ -2,16 +2,16 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:loc="clr-namespace:Chassis_Master_Test_Suite.Localization"
-             Background="{DynamicResource PanelBackground}">
+             Background="Transparent">
 
     <UserControl.Resources>
         <Style x:Key="ResultsDataGridStyle" TargetType="DataGrid">
-            <Setter Property="Background" Value="{DynamicResource CardBackground}"/>
+            <Setter Property="Background" Value="{DynamicResource WorkspaceInset}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushSoft}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="RowBackground" Value="{DynamicResource CardBackground}"/>
-            <Setter Property="AlternatingRowBackground" Value="{DynamicResource PanelBackground}"/>
+            <Setter Property="RowBackground" Value="Transparent"/>
+            <Setter Property="AlternatingRowBackground" Value="{DynamicResource WorkspaceStripe}"/>
             <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource BorderBrushSoft}"/>
             <Setter Property="VerticalGridLinesBrush" Value="{DynamicResource BorderBrushSoft}"/>
             <Setter Property="HeadersVisibility" Value="Column"/>
@@ -21,8 +21,9 @@
             <Setter Property="CanUserDeleteRows" Value="False"/>
             <Setter Property="IsReadOnly" Value="False"/>
             <Setter Property="SelectionMode" Value="Single"/>
+            <Setter Property="MinRowHeight" Value="39"/>
             <Setter Property="RowHeaderWidth" Value="0"/>
-            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontFamily" Value="Consolas"/>
         </Style>
 
@@ -32,7 +33,7 @@
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushSoft}"/>
             <Setter Property="BorderThickness" Value="0,0,1,1"/>
             <Setter Property="Padding" Value="8,6"/>
-            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="FontFamily" Value="Segoe UI"/>
         </Style>
@@ -42,7 +43,7 @@
         </Style>
 
         <Style TargetType="DataGridCell">
-            <Setter Property="Padding" Value="6,3"/>
+            <Setter Property="Padding" Value="5,3"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -66,72 +67,69 @@
 
         <Style x:Key="ParamLabelStyle" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
-            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Margin" Value="0,0,6,0"/>
         </Style>
     </UserControl.Resources>
 
-    <Border BorderBrush="{DynamicResource BorderBrushSoft}"
+    <Border Background="{DynamicResource WorkspacePanel}" BorderBrush="{DynamicResource WorkspaceEdge}"
             BorderThickness="1"
-            CornerRadius="6"
-            Padding="14">
+            CornerRadius="8"
+            Padding="6">
 
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition x:Name="ConditionsRowDef" Height="200" MinHeight="0"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition x:Name="ConditionsRowDef" Height="114" MinHeight="0"/>
                 <RowDefinition x:Name="SplitterRowDef" Height="6"/>
                 <RowDefinition Height="*" MinHeight="80"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid Grid.Row="0" Margin="-6,-6,-6,6" Height="48" Background="Transparent" Tag="DockHandle">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" MinWidth="0"/>
-                    <ColumnDefinition Width="36"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="40"/>
                 </Grid.ColumnDefinitions>
-
-                <Grid Grid.Column="0" ClipToBounds="True" Margin="0,0,8,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" MinWidth="0"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel Grid.Column="0"
-                                Orientation="Horizontal"
-                                VerticalAlignment="Center">
-                        <TextBlock x:Name="TitleText"
-                                   Text="Test Results"
-                                   Foreground="{DynamicResource TextPrimary}"
-                                   FontSize="14"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center"/>
-                        <Button x:Name="ToggleConditionsButton"
-                                Content="Hide conditions"
-                                Style="{StaticResource HeaderButtonStyle}"
-                                Margin="12,0,0,0"
-                                Padding="10,2"
-                                Click="ToggleConditionsButton_Click"
-                                ToolTip="Collapse / expand the conditions area above the results table"/>
-                    </StackPanel>
-
-                    <ScrollViewer Grid.Column="1"
-                                  HorizontalScrollBarVisibility="Auto"
-                                  VerticalScrollBarVisibility="Disabled"
-                                  VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button x:Name="SessionButton"
-                                    Content="Session"
-                                    Style="{StaticResource HeaderButtonStyle}"
-                                    Click="SessionButton_Click"
-                                    ToolTip="Edit session metadata written to VBO [SessionData]"/>
-                        </StackPanel>
-                    </ScrollViewer>
-                </Grid>
-
+                <Border Grid.ColumnSpan="3" CornerRadius="7,7,0,0" IsHitTestVisible="False"
+                        Background="{DynamicResource WorkspaceHeader}"/>
+                <StackPanel Orientation="Horizontal" Margin="13,0,12,0" Cursor="Hand" VerticalAlignment="Center" Background="Transparent">
+                    <TextBlock Text="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource WorkspaceGold}" FontSize="17" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                    <TextBlock x:Name="TitleText"
+                               Text="Test Results"
+                               Foreground="{DynamicResource TextPrimary}"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+                <ToolBar x:Name="ResultCommands" Grid.Column="1" HorizontalAlignment="Right" Style="{StaticResource WorkspaceCommands}">
+                    <Button x:Name="SessionButton" Tag="&#xE8A5;"
+                            Content="Session"
+                            Style="{StaticResource WorkspaceCommand}"
+                            Click="SessionButton_Click"
+                            ToolTip="Edit session metadata written to VBO [SessionData]"/>
+                    <Button x:Name="ComputeButton" Tag="&#xE8EF;"
+                            Content="Compute"
+                            Style="{StaticResource WorkspacePrimary}"
+                            Margin="0,0,4,0"
+                            Padding="14,4"
+                            Click="ComputeButton_Click"
+                            ToolTip="Compute across ALL open VBO files / live history"/>
+                    <Button x:Name="ExportCsvButton" Tag="&#xE896;"
+                            Content="Export CSV"
+                            Style="{StaticResource OutlinedCommand}"
+                            Margin="0,0,4,0"
+                            Click="ExportCsvButton_Click"
+                            IsEnabled="False"
+                            ToolTip="Export current results to CSV"/>
+                    <Button x:Name="TimeColumnsButton" ToolBar.OverflowMode="Always" Style="{StaticResource WorkspaceCommand}"
+                            Click="ToggleTimeColumns_Click"/>
+                </ToolBar>
                 <Button x:Name="MaximizeButton"
-                        Grid.Column="1"
+                        Grid.Column="2"
                         Content="{x:Null}"
                         Style="{StaticResource HeaderButtonStyle}"
                         Width="34"
@@ -144,234 +142,236 @@
                         Click="MaximizeButton_Click"
                         ToolTip="Expand this panel to fill the workspace"/>
             </Grid>
-
-            <ScrollViewer x:Name="ConditionsScroll"
-                          Grid.Row="1"
-                          VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled">
-            <Border
-                    Background="{DynamicResource CardBackground}"
-                    BorderBrush="{DynamicResource BorderBrushSoft}"
-                    BorderThickness="1"
-                    CornerRadius="4"
-                    Padding="10,8"
-                    Margin="0">
-                <StackPanel>
-                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
-                        <TextBlock x:Name="TypeLabel"
-                                   Text="Type"
-                                   Style="{StaticResource ParamLabelStyle}"/>
-                        <ComboBox x:Name="TestTypeCombo"
-                                  Width="110"
-                                  Height="28"
-                                  Margin="0,0,14,4"
-                                  Style="{StaticResource DarkComboBoxStyle}"
-                                  SelectionChanged="TestTypeCombo_SelectionChanged">
-                            <ComboBoxItem x:Name="TypeAccelItem" Content="Accel" IsSelected="True" Tag="Accel"/>
-                            <ComboBoxItem x:Name="TypeDecelItem" Content="Decel" Tag="Decel"/>
-                            <ComboBoxItem x:Name="TypeCustomItem" Content="Custom" Tag="Custom"/>
-                            <ComboBoxItem x:Name="TypeGateItem" Content="Gate" Tag="Gate"/>
-                            <ComboBoxItem x:Name="TypeLapTimeItem" Content="Lap Time" Tag="LapTime"/>
-                        </ComboBox>
-
-                        <TextBlock x:Name="ChannelLabel"
-                                   Text="Channel"
-                                   Style="{StaticResource ParamLabelStyle}"
-                                   Visibility="Collapsed"/>
-                        <ComboBox x:Name="ChannelCombo"
-                                  Width="120"
-                                  Height="28"
-                                  Margin="0,0,14,4"
-                                  Style="{StaticResource DarkComboBoxStyle}"
-                                  Visibility="Collapsed"/>
-                    </WrapPanel>
-
-                    
-                                        <StackPanel x:Name="GatePickPanel" Margin="0,0,0,6" Visibility="Collapsed">
-                        <TextBlock x:Name="StartConditionsLabel" Text="Start Condition(s)" Foreground="{DynamicResource TextSecondary}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <TextBlock x:Name="StartWhenLabel" Text="Start When" Style="{StaticResource ParamLabelStyle}"/>
-                            <ComboBox x:Name="GateStartCombo" Width="160" Height="28" Margin="0,0,14,4"
-                                      Style="{StaticResource DarkComboBoxStyle}"
-                                      SelectionChanged="GateStartCombo_SelectionChanged"
-                                      ToolTip="Start When: named gate"/>
-                        </WrapPanel>
-
-                        <TextBlock x:Name="EndConditionsLabel" Text="End Condition(s)" Foreground="{DynamicResource TextSecondary}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <TextBlock x:Name="EndWhenLabel" Text="End When" Style="{StaticResource ParamLabelStyle}"/>
-                            <ComboBox x:Name="GateEndCombo" Width="160" Height="28" Margin="0,0,14,4"
-                                      Style="{StaticResource DarkComboBoxStyle}"
-                                      SelectionChanged="GateEndCombo_SelectionChanged"
-                                      ToolTip="End When: named gate"/>
-                        </WrapPanel>
-
-                        <Grid Margin="0,0,0,4">
-                            <TextBlock x:Name="PassConditionsLabel" Text="Pass Condition(s)" Foreground="{DynamicResource TextSecondary}" FontSize="11" FontWeight="SemiBold"
-                                       VerticalAlignment="Center"/>
-                            <Button x:Name="AddPassButton" Content="+ Add Pass" Style="{StaticResource HeaderButtonStyle}"
-                                    HorizontalAlignment="Right" Click="AddPassCondition_Click"
-                                    ToolTip="Add Pass Condition: Channel Min–Max At gate"/>
-                        </Grid>
-                                                <ItemsControl x:Name="PassConditionsHost">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                        <TextBlock Text="{Binding [Results.Channel], Source={x:Static loc:LocBinder.Instance}}" Style="{StaticResource ParamLabelStyle}"/>
-                                        <ComboBox Width="180" Height="28" Margin="0,0,8,4"
-                                                  Style="{StaticResource DarkComboBoxStyle}"
-                                                  ItemsSource="{Binding ChannelOptions}"
-                                                  DisplayMemberPath="Label"
-                                                  SelectedValuePath="Id"
-                                                  SelectedValue="{Binding ChannelId, Mode=TwoWay}"/>
-                                        <TextBlock Text="{Binding [Results.Min], Source={x:Static loc:LocBinder.Instance}}" Style="{StaticResource ParamLabelStyle}"/>
-                                        <TextBox Width="56" Height="28" Margin="0,0,8,4"
-                                                 Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}"
-                                                 Style="{StaticResource DarkTextBoxStyle}"
-                                                 VerticalContentAlignment="Center"/>
-                                        <TextBlock Text="{Binding [Results.Max], Source={x:Static loc:LocBinder.Instance}}" Style="{StaticResource ParamLabelStyle}"/>
-                                        <TextBox Width="56" Height="28" Margin="0,0,8,4"
-                                                 Text="{Binding MaxText, UpdateSourceTrigger=PropertyChanged}"
-                                                 Style="{StaticResource DarkTextBoxStyle}"
-                                                 VerticalContentAlignment="Center"/>
-                                        <TextBlock Text="{Binding [Results.At], Source={x:Static loc:LocBinder.Instance}}" Style="{StaticResource ParamLabelStyle}"/>
-                                        <ComboBox Width="140" Height="28" Margin="0,0,8,4"
-                                                  Style="{StaticResource DarkComboBoxStyle}"
-                                                  ItemsSource="{Binding GateChoices}"
-                                                  SelectedValuePath="Id"
-                                                  SelectedValue="{Binding AtGateId, Mode=TwoWay}"/>
-                                        <Button Content="{Binding [Results.Remove], Source={x:Static loc:LocBinder.Instance}}" Style="{StaticResource HeaderButtonStyle}"
-                                                Margin="0,0,0,4" Padding="8,2"
-                                                Click="RemovePassCondition_Click"/>
-                                    </WrapPanel>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-
-                    <StackPanel x:Name="LapTimePanel" Margin="0,0,0,8" Visibility="Collapsed">
-                        <WrapPanel Margin="0,0,0,6">
-                            <TextBlock x:Name="LapGateLabel" Text="Start / Finish" Style="{StaticResource ParamLabelStyle}"/>
-                            <ComboBox x:Name="LapGateCombo" Width="160" Height="28" Margin="0,0,12,4"
-                                      Style="{StaticResource DarkComboBoxStyle}"/>
-                            <Button x:Name="AddSectorButton" Content="+ Add Sector" Style="{StaticResource HeaderButtonStyle}"
-                                    Margin="0,0,0,4" Click="AddSectorButton_Click"/>
-                        </WrapPanel>
-                        <ItemsControl x:Name="SectorGatesHost">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <WrapPanel Margin="0,0,0,4">
-                                        <TextBlock Text="{Binding NumberText}" Width="58" Style="{StaticResource ParamLabelStyle}"/>
-                                        <ComboBox Width="160" Height="28" Margin="0,0,6,0"
-                                                  Style="{StaticResource DarkComboBoxStyle}"
-                                                  ItemsSource="{Binding GateChoices}"
-                                                  SelectedValuePath="Id"
-                                                  SelectedValue="{Binding GateId, Mode=TwoWay}"/>
-                                        <Button Content="↑" Width="28" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,4,0"
-                                                Click="MoveSectorUp_Click"/>
-                                        <Button Content="↓" Width="28" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,4,0"
-                                                Click="MoveSectorDown_Click"/>
-                                        <Button Content="{Binding [Results.Remove], Source={x:Static loc:LocBinder.Instance}}"
-                                                Style="{StaticResource HeaderButtonStyle}" Click="RemoveSector_Click"/>
-                                    </WrapPanel>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-<WrapPanel x:Name="ThresholdPanel" Orientation="Horizontal">
-                        <TextBlock x:Name="StartLabel"
-                                   Text="Start"
-                                   Style="{StaticResource ParamLabelStyle}"/>
-                        <TextBox x:Name="StartThresholdBox"
-                                 Width="72"
-                                 Height="28"
-                                 Margin="0,0,4,4"
-                                 Text="0"
-                                 Style="{StaticResource DarkTextBoxStyle}"
-                                 VerticalContentAlignment="Center"/>
-                        <TextBlock Text="km/h"
-                                   Foreground="{DynamicResource MapPlaceholderForeground}"
-                                   FontSize="11"
-                                   VerticalAlignment="Center"
-                                   Margin="0,0,14,4"/>
-
-                        <TextBlock x:Name="EndLabel"
-                                   Text="End"
-                                   Style="{StaticResource ParamLabelStyle}"/>
-                        <TextBox x:Name="EndThresholdBox"
-                                 Width="72"
-                                 Height="28"
-                                 Margin="0,0,4,4"
-                                 Text="100"
-                                 Style="{StaticResource DarkTextBoxStyle}"
-                                 VerticalContentAlignment="Center"/>
-                        <TextBlock Text="km/h"
-                                   Foreground="{DynamicResource MapPlaceholderForeground}"
-                                   FontSize="11"
-                                   VerticalAlignment="Center"
-                                   Margin="0,0,14,4"/>
-                    </WrapPanel>
-
-                    <WrapPanel x:Name="ResultActionsPanel" Orientation="Horizontal">
-                        <Button x:Name="ComputeButton"
-                                Content="Compute"
-                                Style="{StaticResource ToolButtonStyle}"
-                                Margin="0,0,8,4"
-                                Padding="14,4"
-                                Click="ComputeButton_Click"
-                                ToolTip="Compute across ALL open VBO files / live history"/>
-
-                        <Button x:Name="ResetResultsButton"
-                                Content="Reset"
-                                Style="{StaticResource HeaderButtonStyle}"
-                                Margin="0,0,8,4"
-                                Padding="14,4"
-                                Click="ResetResultsButton_Click"
-                                ToolTip="Clear results and run highlights on charts and map"/>
-
-                        <Button x:Name="ExportCsvButton"
-                                Content="Export CSV"
-                                Style="{StaticResource HeaderButtonStyle}"
-                                Margin="0,0,0,4"
-                                Click="ExportCsvButton_Click"
-                                IsEnabled="False"
-                                ToolTip="Export current results to CSV"/>
-                    </WrapPanel>
-
-
-                    <Button x:Name="MathsChannelsButton"
-                            Content="Maths Channels..."
-                            Style="{StaticResource HeaderButtonStyle}"
-                            HorizontalAlignment="Left"
-                            Margin="0,8,0,0"
-                            Click="MathsChannelsButton_Click"
-                            ToolTip="Define calculated channels (VBTS-style editor)"/>
-                    <TextBlock x:Name="StatusText" TextWrapping="Wrap"
-                               Foreground="{DynamicResource TextSecondary}"
-                               FontSize="11"
-                               Margin="0,4,0,0"
-                               Text="Compute scans every open VBO. Check rows to overlay-compare on charts."/>
+            <Grid x:Name="SummaryRow" Grid.Row="1" Margin="0,0,0,5">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="ToggleConditionsButton" Style="{StaticResource WorkspaceCommand}"
+                        Click="ToggleConditionsButton_Click" Tag="&#xE70D;"/>
+                <TextBlock x:Name="ConditionsSummary" Grid.Column="1" VerticalAlignment="Center" Margin="12,0,5,0"
+                           FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"
+                           TextTrimming="CharacterEllipsis"/>
+                <StackPanel x:Name="ConditionTools" Grid.Column="2" Orientation="Horizontal">
+                    <Button x:Name="MathsChannelsButton" Style="{StaticResource WorkspaceCommand}" Click="MathsChannelsButton_Click"/>
+                    <Button x:Name="ResetResultsButton" Style="{StaticResource WorkspaceCommand}" Click="ResetResultsButton_Click"/>
                 </StackPanel>
-            </Border>
+            </Grid>
+            <ScrollViewer x:Name="ConditionsScroll"
+                          Grid.Row="2"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Auto">
+                <Border
+                        Background="{DynamicResource WorkspaceInset}"
+                        BorderBrush="{DynamicResource BorderBrushSoft}"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Padding="10,8"
+                        Margin="0">
+                    <StackPanel>
+                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <TextBlock x:Name="TypeLabel"
+                                       Text="Type"
+                                       Style="{StaticResource ParamLabelStyle}"/>
+                            <ComboBox x:Name="TestTypeCombo"
+                                      Width="110"
+                                      Height="28"
+                                      Margin="0,0,14,4"
+                                      Style="{StaticResource DarkComboBoxStyle}"
+                                      SelectionChanged="TestTypeCombo_SelectionChanged">
+                                <ComboBoxItem x:Name="TypeAccelItem" Content="Accel" IsSelected="True" Tag="Accel"/>
+                                <ComboBoxItem x:Name="TypeDecelItem" Content="Decel" Tag="Decel"/>
+                                <ComboBoxItem x:Name="TypeCustomItem" Content="Custom" Tag="Custom"/>
+                                <ComboBoxItem x:Name="TypeGateItem" Content="Gate" Tag="Gate"/>
+                                <ComboBoxItem x:Name="TypeLapTimeItem" Content="Lap Time" Tag="LapTime"/>
+                            </ComboBox>
+
+                            <TextBlock x:Name="ChannelLabel"
+                                       Text="Channel"
+                                       Style="{StaticResource ParamLabelStyle}"
+                                       Visibility="Collapsed"/>
+                            <ComboBox x:Name="ChannelCombo"
+                                      Width="120"
+                                      Height="28"
+                                      Margin="0,0,14,4"
+                                      Style="{StaticResource DarkComboBoxStyle}"
+                                      Visibility="Collapsed"/>
+                        </WrapPanel>
+
+
+                        <StackPanel x:Name="GatePickPanel" Margin="0,0,0,6" Visibility="Collapsed">
+                            <TextBlock x:Name="StartConditionsLabel" Text="Start Condition(s)" Foreground="{DynamicResource TextSecondary}" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <TextBlock x:Name="StartWhenLabel" Text="Start When" Style="{StaticResource ParamLabelStyle}"/>
+                                <ComboBox x:Name="GateStartCombo" Width="160" Height="28" Margin="0,0,14,4"
+                                          Style="{StaticResource DarkComboBoxStyle}"
+                                          SelectionChanged="GateStartCombo_SelectionChanged"
+                                          ToolTip="Start When: named gate"/>
+                            </WrapPanel>
+
+                            <TextBlock x:Name="EndConditionsLabel" Text="End Condition(s)" Foreground="{DynamicResource TextSecondary}" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <TextBlock x:Name="EndWhenLabel" Text="End When" Style="{StaticResource ParamLabelStyle}"/>
+                                <ComboBox x:Name="GateEndCombo" Width="160" Height="28" Margin="0,0,14,4"
+                                          Style="{StaticResource DarkComboBoxStyle}"
+                                          SelectionChanged="GateEndCombo_SelectionChanged"
+                                          ToolTip="End When: named gate"/>
+                            </WrapPanel>
+
+                            <Grid Margin="0,0,0,4">
+                                <TextBlock x:Name="PassConditionsLabel" Text="Pass Condition(s)" Foreground="{DynamicResource TextSecondary}" FontSize="12" FontWeight="SemiBold"
+                                           VerticalAlignment="Center"/>
+                                <Button x:Name="AddPassButton" Content="+ Add Pass" Style="{StaticResource HeaderButtonStyle}"
+                                        HorizontalAlignment="Right" Click="AddPassCondition_Click"
+                                        ToolTip="Add Pass Condition: Channel Min–Max At gate"/>
+                            </Grid>
+                            <ItemsControl x:Name="PassConditionsHost">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                            <TextBlock Text="{Binding [Results.Channel], Source={x:Static loc:LocBinder.Instance}}" Style="{StaticResource ParamLabelStyle}"/>
+                                            <ComboBox Width="180" Height="28" Margin="0,0,4,0"
+                                                      Style="{StaticResource DarkComboBoxStyle}"
+                                                      ItemsSource="{Binding ChannelOptions}"
+                                                      DisplayMemberPath="Label"
+                                                      SelectedValuePath="Id"
+                                                      SelectedValue="{Binding ChannelId, Mode=TwoWay}"/>
+                                            <TextBlock Text="{Binding [Results.Min], Source={x:Static loc:LocBinder.Instance}}" Style="{StaticResource ParamLabelStyle}"/>
+                                            <TextBox Width="56" Height="28" Margin="0,0,4,0"
+                                                     Text="{Binding MinText, UpdateSourceTrigger=PropertyChanged}"
+                                                     Style="{StaticResource DarkTextBoxStyle}"
+                                                     VerticalContentAlignment="Center"/>
+                                            <TextBlock Text="{Binding [Results.Max], Source={x:Static loc:LocBinder.Instance}}" Style="{StaticResource ParamLabelStyle}"/>
+                                            <TextBox Width="56" Height="28" Margin="0,0,4,0"
+                                                     Text="{Binding MaxText, UpdateSourceTrigger=PropertyChanged}"
+                                                     Style="{StaticResource DarkTextBoxStyle}"
+                                                     VerticalContentAlignment="Center"/>
+                                            <TextBlock Text="{Binding [Results.At], Source={x:Static loc:LocBinder.Instance}}" Style="{StaticResource ParamLabelStyle}"/>
+                                            <ComboBox Width="140" Height="28" Margin="0,0,4,0"
+                                                      Style="{StaticResource DarkComboBoxStyle}"
+                                                      ItemsSource="{Binding GateChoices}"
+                                                      SelectedValuePath="Id"
+                                                      SelectedValue="{Binding AtGateId, Mode=TwoWay}"/>
+                                            <Button Content="{Binding [Results.Remove], Source={x:Static loc:LocBinder.Instance}}" Style="{StaticResource HeaderButtonStyle}"
+                                                    Margin="0,0,0,4" Padding="8,2"
+                                                    Click="RemovePassCondition_Click"/>
+                                        </WrapPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <StackPanel x:Name="LapTimePanel" Margin="0,0,0,8" Visibility="Collapsed">
+                            <WrapPanel Margin="0,0,0,6">
+                                <TextBlock x:Name="LapGateLabel" Text="Start / Finish" Style="{StaticResource ParamLabelStyle}"/>
+                                <ComboBox x:Name="LapGateCombo" Width="160" Height="28" Margin="0,0,12,4"
+                                          Style="{StaticResource DarkComboBoxStyle}"/>
+                                <Button x:Name="AddSectorButton" Content="+ Add Sector" Style="{StaticResource HeaderButtonStyle}"
+                                        Margin="0,0,0,4" Click="AddSectorButton_Click"/>
+                            </WrapPanel>
+                            <ItemsControl x:Name="SectorGatesHost">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <WrapPanel Margin="0,0,0,4">
+                                            <TextBlock Text="{Binding NumberText}" Width="58" Style="{StaticResource ParamLabelStyle}"/>
+                                            <ComboBox Width="160" Height="28" Margin="0,0,6,0"
+                                                      Style="{StaticResource DarkComboBoxStyle}"
+                                                      ItemsSource="{Binding GateChoices}"
+                                                      SelectedValuePath="Id"
+                                                      SelectedValue="{Binding GateId, Mode=TwoWay}"/>
+                                            <Button Content="↑" Width="28" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,4,0"
+                                                    Click="MoveSectorUp_Click"/>
+                                            <Button Content="↓" Width="28" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,4,0"
+                                                    Click="MoveSectorDown_Click"/>
+                                            <Button Content="{Binding [Results.Remove], Source={x:Static loc:LocBinder.Instance}}"
+                                                    Style="{StaticResource HeaderButtonStyle}" Click="RemoveSector_Click"/>
+                                        </WrapPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                        <WrapPanel x:Name="ThresholdPanel" Orientation="Horizontal">
+                            <TextBlock x:Name="StartLabel"
+                                       Text="Start"
+                                       Style="{StaticResource ParamLabelStyle}"/>
+                            <TextBox x:Name="StartThresholdBox"
+                                     Width="72"
+                                     Height="28"
+                                     Margin="0,0,4,4"
+                                     Text="0"
+                                     Style="{StaticResource DarkTextBoxStyle}"
+                                     VerticalContentAlignment="Center"/>
+                            <TextBlock Text="km/h"
+                                       Foreground="{DynamicResource MapPlaceholderForeground}"
+                                       FontSize="12"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,14,4"/>
+
+                            <TextBlock x:Name="EndLabel"
+                                       Text="End"
+                                       Style="{StaticResource ParamLabelStyle}"/>
+                            <TextBox x:Name="EndThresholdBox"
+                                     Width="72"
+                                     Height="28"
+                                     Margin="0,0,4,4"
+                                     Text="100"
+                                     Style="{StaticResource DarkTextBoxStyle}"
+                                     VerticalContentAlignment="Center"/>
+                            <TextBlock Text="km/h"
+                                       Foreground="{DynamicResource MapPlaceholderForeground}"
+                                       FontSize="12"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,14,4"/>
+                        </WrapPanel>
+
+                    </StackPanel>
+                </Border>
             </ScrollViewer>
 
             <GridSplitter x:Name="ConditionsSplitter"
-                          Grid.Row="2"
+                          Grid.Row="3"
                           Height="6"
                           HorizontalAlignment="Stretch"
                           VerticalAlignment="Center"
-                          Background="{DynamicResource BorderBrushSoft}"
+                          Background="Transparent"
                           ResizeDirection="Rows"
                           ResizeBehavior="PreviousAndNext"
                           ShowsPreview="True"
                           ToolTip="Drag to resize conditions / results"/>
 
 
-            <DataGrid x:Name="ResultsGrid"
-                      Grid.Row="3"
+            <DockPanel Grid.Row="4">
+                <Border x:Name="RunDetail" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="0,6,0,0"
+                        DataContext="{Binding SelectedItem,ElementName=ResultsGrid}"
+                        Background="{DynamicResource WorkspaceInset}" CornerRadius="5" Padding="12,8">
+                    <Grid TextElement.Foreground="{DynamicResource TextPrimary}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding NumberLabel}" Foreground="{DynamicResource AccentBrush}" Margin="0,0,18,0"
+                                   FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock x:Name="DetailStart" Foreground="{DynamicResource TextSecondary}"/>
+                            <TextBlock FontFamily="Consolas" FontWeight="SemiBold" FontSize="14" Text="{Binding StartTimeText}"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock x:Name="DetailEnd" Foreground="{DynamicResource TextSecondary}"/>
+                            <TextBlock FontFamily="Consolas" FontWeight="SemiBold" FontSize="14" Text="{Binding EndTimeText}"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="3">
+                            <TextBlock x:Name="DetailSpeed" Foreground="{DynamicResource TextSecondary}"/>
+                            <TextBlock FontFamily="Consolas" FontWeight="SemiBold" FontSize="14" Text="{Binding SpeedRange}" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            <DataGrid x:Name="ResultsGrid" HorizontalAlignment="Stretch"
                       Style="{StaticResource ResultsDataGridStyle}">
                 <DataGrid.Columns>
-                    <DataGridTemplateColumn Width="44" CanUserResize="False">
+                    <DataGridTemplateColumn Width="38" CanUserResize="False">
                         <DataGridTemplateColumn.Header>
                             <CheckBox x:Name="SelectAllCheckBox"
                                       HorizontalAlignment="Center"
@@ -391,28 +391,35 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTextColumn x:Name="ColRun" Header="#"
-                                        Binding="{Binding RunNumber}"
-                                        IsReadOnly="True"
-                                        Width="36"/>
+                    <DataGridTemplateColumn x:Name="ColRun" Header="#" IsReadOnly="True" SortMemberPath="RunNumber" Width="66">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="8" Height="8" Fill="{Binding Annotated.ColorHex}" Margin="1,0,7,0"/>
+                                    <TextBlock Text="{Binding RunNumber,StringFormat={}{0:00}}" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
                     <DataGridTextColumn x:Name="ColSource" Header="Source"
                                         Binding="{Binding SourceText}"
                                         IsReadOnly="True"
-                                        Width="140"/>
+                                        Width="*" MinWidth="140"/>
                     <DataGridTextColumn x:Name="ColStart" Header="Start"
                                         Binding="{Binding StartTimeText}"
                                         IsReadOnly="True"
-                                        Width="90"/>
+                                        Width="108"/>
                     <DataGridTextColumn x:Name="ColEnd" Header="End"
                                         Binding="{Binding EndTimeText}"
                                         IsReadOnly="True"
-                                        Width="90"/>
+                                        Width="108"/>
                     <DataGridTextColumn x:Name="ColDuration" Header="Duration s"
                                         Binding="{Binding DurationText}"
                                         IsReadOnly="True"
-                                        Width="80">
+                                        Width="96">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
+                                <Setter Property="FontSize" Value="15"/>
                                 <Setter Property="Foreground" Value="{Binding DurationBrush}"/>
                                 <Setter Property="FontWeight" Value="{Binding DurationWeight}"/>
                             </Style>
@@ -421,18 +428,24 @@
                     <DataGridTextColumn x:Name="ColDeltaV" Header="dV km/h"
                                         Binding="{Binding DeltaVText}"
                                         IsReadOnly="True"
-                                        Width="72"/>
+                                        Width="94"/>
                     <DataGridTextColumn x:Name="ColDist" Header="Dist m"
                                         Binding="{Binding DistanceText}"
                                         IsReadOnly="True"
-                                        Width="72"/>
+                                        Width="91"/>
                     <DataGridTextColumn x:Name="ColPass" Header="Pass"
-                                        Binding="{Binding PassText}"
+                                        Binding="{Binding LocalizedVerdict}"
                                         IsReadOnly="True"
-                                        Width="56">
+                                        Width="84">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="ToolTip" Value="{Binding FailReason}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Annotated.Result.Pass}" Value="False">
+                                        <Setter Property="Foreground" Value="{DynamicResource DangerHoverForeground}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
@@ -458,13 +471,13 @@
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock Text="{Binding Label}"
                                                                Foreground="{DynamicResource TextSecondary}"
-                                                               FontSize="10"
+                                                               FontSize="12"
                                                                Margin="0,0,4,0"
                                                                VerticalAlignment="Center"/>
                                                     <TextBlock Text="{Binding ValueText}"
                                                                Foreground="{Binding ValueBrush}"
                                                                FontWeight="SemiBold"
-                                                               FontSize="11"
+                                                               FontSize="12"
                                                                VerticalAlignment="Center"/>
                                                 </StackPanel>
                                             </Border>
@@ -476,13 +489,14 @@
                     </DataGridTemplateColumn>
                 </DataGrid.Columns>
             </DataGrid>
-
-            <TextBlock x:Name="FooterHintText"
-                       Grid.Row="4"
-                       Margin="0,8,0,0"
-                       Foreground="{DynamicResource MapHintForeground}"
-                       FontSize="10"
-                       Text="Multi-file Compute + checkbox compare (X = seconds from each run start). Single row focus keeps span annotation."/>
+            </DockPanel>
+            <DockPanel x:Name="ResultActionsPanel" Grid.Row="5" Margin="3,5,3,0">
+                <TextBlock x:Name="FooterHintText" DockPanel.Dock="Right" MaxWidth="170" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="12,0,0,0"
+                           ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+                <TextBlock x:Name="StatusText" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextSecondary}" FontSize="12"
+                           ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+            </DockPanel>
         </Grid>
     </Border>
 </UserControl>

@@ -275,12 +275,14 @@ public class SessionMemoryStoreTests
                 IsOfflineMode = true,
                 VboFiles = { @"D:\CMTS\drive.vbo" },
                 FileColors = { [@"D:\CMTS\drive.vbo"] = "#4A9FD8" },
+                SingleFileColorOverrides = { @"D:\CMTS\drive.vbo" },
             };
             SessionMemoryStore.Save(snap);
             var loaded = SessionMemoryStore.Load();
             Assert.NotNull(loaded);
             Assert.True(loaded!.FileColors.TryGetValue(@"D:\CMTS\drive.vbo", out var hex));
             Assert.Equal("#4A9FD8", hex);
+            Assert.Contains(@"D:\CMTS\drive.vbo", loaded.SingleFileColorOverrides);
         }
         finally
         {

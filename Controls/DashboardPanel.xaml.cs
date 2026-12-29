@@ -79,6 +79,7 @@ public partial class DashboardPanel : UserControl
             ResetLayoutButton.ToolTip = Loc.T("Dashboard.ResetTip");
         }
         ApplyMaximizeChrome();
+        RefreshAllValues();
         if (CursorModeText is not null && _cursorFrozen)
             CursorModeText.Text = Loc.T("Dashboard.Cursor");
     }
@@ -111,10 +112,15 @@ public partial class DashboardPanel : UserControl
     /// <summary>
     /// Push the current live / cursor sample; updates all live-channel gauges.
     /// </summary>
-    public void ApplyLiveSample(VehicleSample? sample, bool cursorFrozen = false)
+    private string _cursorLabel = "";
+    private double _cursorProgress;
+
+    public void ApplyLiveSample(VehicleSample? sample, bool cursorFrozen = false, string cursorLabel = "", double progress = 0)
     {
         _liveSample = sample;
         _cursorFrozen = cursorFrozen;
+        _cursorLabel = cursorLabel;
+        _cursorProgress = Math.Clamp(progress, 0, 1);
         CursorModeText.Text = cursorFrozen ? Loc.T("Dashboard.Cursor") : "";
         RefreshAllValues();
     }
@@ -215,7 +221,7 @@ public partial class DashboardPanel : UserControl
             var nameTb = new TextBlock
             {
                 Text = name,
-                FontSize = 11,
+                FontSize = 12,
                 FontWeight = isSelected ? FontWeights.SemiBold : FontWeights.Normal,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 8, 0),
@@ -228,7 +234,7 @@ public partial class DashboardPanel : UserControl
             var speedTb = new TextBlock
             {
                 Text = $"{speed:0.0} km/h",
-                FontSize = 11,
+                FontSize = 12,
                 FontFamily = new FontFamily("Consolas"),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
@@ -279,8 +285,44 @@ public partial class DashboardPanel : UserControl
 
     private void GaugeCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        // Absolute layout: Dashboard panel resize must NOT move/resize gauges.
-        // Overflow on the right/bottom stays put and is clipped (ClipToBounds).
+        UpdateGaugeExtent();
+    }
+
+    // Preserve the user's absolute gauge positions. Smaller docks scroll instead of
+    // clipping the rightmost instruments or overwriting the saved arrangement.
+    private bool _fitDefault;
+    private void UpdateGaugeExtent()
+    {
+        if (_fitDefault && _visuals.Count == 5)
+        {
+            // Fit the original 1+2+2 grid only. User-positioned tiles retain their coordinates.
+            bool scroll = GaugeViewport.ActualHeight < 290;
+            GaugeViewport.HorizontalScrollBarVisibility = GaugeViewport.ActualWidth < 260 ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+            GaugeViewport.VerticalScrollBarVisibility = scroll ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+            var width = Math.Floor(Math.Max(240, GaugeViewport.ActualWidth - (scroll ? 17 : 5)));
+            var height = Math.Floor(Math.Max(286, GaugeViewport.ActualHeight - 5));
+            const double gap = 8;
+            var top = Math.Round((height - 2 * gap) * .39);
+            var cellWidth = Math.Floor((width - gap) / 2);
+            var cellHeight = Math.Floor((height - top - 2 * gap) / 2);
+            GaugeCanvas.MinWidth = width;
+            GaugeCanvas.MinHeight = height;
+            for (var i = 0; i < _visuals.Count; i++)
+            {
+                var tile = _visuals[i];
+                var right = i > 0 && i % 2 == 0;
+                tile.Root.Width = i == 0 ? width : right ? width - gap - cellWidth : cellWidth;
+                tile.Root.Height = i == 0 ? top : cellHeight;
+                Canvas.SetLeft(tile.Root, right ? cellWidth + gap : 0);
+                Canvas.SetTop(tile.Root, i == 0 ? 0 : top + gap + (i > 2 ? cellHeight + gap : 0));
+                AdjustValueFont(tile);
+            }
+            return;
+        }
+
+        GaugeViewport.HorizontalScrollBarVisibility = GaugeViewport.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        GaugeCanvas.MinWidth = _visuals.Select(v => Canvas.GetLeft(v.Root) + v.Root.Width + 8).DefaultIfEmpty().Max();
+        GaugeCanvas.MinHeight = _visuals.Select(v => Canvas.GetTop(v.Root) + v.Root.Height + 8).DefaultIfEmpty().Max();
     }
 
     private void RebuildFromStore()
@@ -290,8 +332,15 @@ public partial class DashboardPanel : UserControl
         {
             GaugeCanvas.Children.Clear();
             _visuals.Clear();
-            foreach (var layout in DashboardLayoutStore.Instance.Gauges)
+            var defaults = DashboardLayoutStore.CreateDefaults();
+            var saved = DashboardLayoutStore.Instance.Gauges;
+            _fitDefault = saved.Count == defaults.Count && saved.Zip(defaults).All(item =>
+                (item.First.X, item.First.Y, item.First.Width, item.First.Height) ==
+                (item.Second.X, item.Second.Y, item.Second.Width, item.Second.Height));
+            CursorModeText.Visibility = _fitDefault ? Visibility.Collapsed : Visibility.Visible;
+            foreach (var layout in saved)
                 _visuals.Add(CreateVisual(layout));
+            UpdateGaugeExtent();
             RefreshAllValues();
         }
         finally
@@ -302,10 +351,11 @@ public partial class DashboardPanel : UserControl
 
     private GaugeVisual CreateVisual(DashboardGaugeLayout layout)
     {
+        bool hero = _fitDefault && _visuals.Count == 0;
         var titleText = new TextBlock
         {
             Text = layout.Title,
-            FontSize = 11,
+            FontSize = 13,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Cursor = Cursors.Hand,
@@ -333,6 +383,11 @@ public partial class DashboardPanel : UserControl
         var header = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(deleteBtn, Dock.Right);
         header.Children.Add(deleteBtn);
+        var time = new TextBlock { FontSize = 13, FontFamily = new FontFamily("Consolas"),
+            VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        time.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+        DockPanel.SetDock(time, Dock.Right);
+        if (hero) header.Children.Add(time);
         header.Children.Add(titleText);
 
         var valueText = new TextBlock
@@ -344,14 +399,14 @@ public partial class DashboardPanel : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextAlignment = TextAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.None
         };
         valueText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
 
         var unitText = new TextBlock
         {
             Text = layout.Unit,
-            FontSize = 10,
+            FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom
         };
@@ -364,6 +419,21 @@ public partial class DashboardPanel : UserControl
         Grid.SetRow(unitText, 1);
         body.Children.Add(valueText);
         body.Children.Add(unitText);
+        var position = new Border { Height = 3, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left };
+        position.SetResourceReference(Border.BackgroundProperty, "WorkspaceGold");
+        var track = new Border { Child = position, Height = 3, CornerRadius = new CornerRadius(1.5),
+            VerticalAlignment = VerticalAlignment.Bottom, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+        track.SetResourceReference(Border.BackgroundProperty, "BorderBrushSoft");
+        if (hero)
+        {
+            titleText.FontWeight = FontWeights.SemiBold;
+            unitText.FontSize = 17;
+            unitText.Margin = new Thickness(0, 0, 0, 12);
+            Grid.SetRow(unitText, 0);
+            Grid.SetRow(track, 1);
+            body.Children.Add(track);
+            track.SizeChanged += (_, _) => position.Width = track.ActualWidth * _cursorProgress;
+        }
 
         var resizeGrip = new Border
         {
@@ -404,7 +474,7 @@ public partial class DashboardPanel : UserControl
             Cursor = Cursors.SizeAll,
             Child = new Grid()
         };
-        root.SetResourceReference(Border.BackgroundProperty, "CardBackground");
+        root.SetResourceReference(Border.BackgroundProperty, "WorkspaceTile");
         root.SetResourceReference(Border.BorderBrushProperty, "BorderBrushSoft");
 
         var overlay = (Grid)root.Child;
@@ -417,6 +487,20 @@ public partial class DashboardPanel : UserControl
 
         var visual = new GaugeVisual(layout, root, titleText, valueText, unitText);
         root.Tag = visual;
+        if (hero) { visual.Time = time; visual.Progress = position; visual.Track = track; }
+        if (_fitDefault)
+        {
+            void ShowTools()
+            {
+                var active = root.IsMouseOver || root.IsKeyboardFocusWithin;
+                deleteBtn.Opacity = gripPath.Opacity = active ? 1 : 0;
+                deleteBtn.IsHitTestVisible = active;
+            }
+            root.MouseEnter += (_, _) => ShowTools();
+            root.MouseLeave += (_, _) => ShowTools();
+            root.IsKeyboardFocusWithinChanged += (_, _) => ShowTools();
+            ShowTools();
+        }
 
         void OnPickSource(object? s, MouseButtonEventArgs e)
         {
@@ -452,6 +536,7 @@ public partial class DashboardPanel : UserControl
             return;
 
         // Persist binding/title/unit (not only geometry) and refresh display.
+        UpdateGaugeExtent();
         DashboardLayoutStore.Instance.Update(visual.Layout);
         var updated = DashboardLayoutStore.Instance.Gauges.FirstOrDefault(g => g.Id == visual.Layout.Id);
         if (updated is not null)
@@ -640,6 +725,20 @@ public partial class DashboardPanel : UserControl
         if (_suspendPersist)
             return;
 
+        if (_fitDefault)
+        {
+            _fitDefault = false;
+            GaugeViewport.HorizontalScrollBarVisibility = GaugeViewport.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            foreach (var tile in _visuals)
+            {
+                tile.Layout.X = Canvas.GetLeft(tile.Root);
+                tile.Layout.Y = Canvas.GetTop(tile.Root);
+                tile.Layout.Width = tile.Root.Width;
+                tile.Layout.Height = tile.Root.Height;
+            }
+            DashboardLayoutStore.Instance.ReplaceAll(_visuals.Select(tile => tile.Layout));
+            return;
+        }
         visual.Layout.X = Canvas.GetLeft(visual.Root);
         visual.Layout.Y = Canvas.GetTop(visual.Root);
         visual.Layout.Width = visual.Root.Width;
@@ -655,30 +754,43 @@ public partial class DashboardPanel : UserControl
 
     private void RefreshVisualValue(GaugeVisual visual)
     {
-        AdjustValueFont(visual);
         var binding = visual.Layout.Binding;
         var (text, brush) = ResolveValue(binding);
         visual.ValueText.Text = text;
+        AdjustValueFont(visual);
         visual.ValueText.Foreground = brush;
-        visual.TitleText.Text = visual.Layout.Title;
-        visual.UnitText.Text = visual.Layout.Unit;
+        if (visual.Time != null && visual.Progress != null && visual.Track != null)
+        {
+            visual.Time.Text = Loc.T("Dashboard.Cursor") + "  " + _cursorLabel;
+            visual.Time.Visibility = _cursorFrozen ? Visibility.Visible : Visibility.Collapsed;
+            visual.Track.Visibility = _cursorFrozen && _cursorLabel.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            visual.Progress.Width = _cursorProgress * visual.Track.ActualWidth;
+        }
+        var title = visual.Layout.Title;
+        visual.TitleText.Text = binding.Kind == GaugeBindingKind.LiveChannel &&
+            title is "Speed" or "Yaw Rate" or "Lateral Accel." or "Longitudinal Acc." or "Heading"
+            ? ChannelCaption.Text(binding.Key, title) : title;
+        visual.UnitText.Text = visual.Layout.Unit switch
+        {
+            "deg/s" => "°/s", "deg" => "°", "m/s2" => "m/s²", _ => visual.Layout.Unit
+        };
     }
 
     private void AdjustValueFont(GaugeVisual visual)
     {
         // Fit numeric value into the gauge body: grow/shrink with outer box, stay centered.
         var availH = Math.Max(18, visual.Root.Height - 52);
-        var availW = Math.Max(32, visual.Root.Width - 28);
+        var availW = Math.Max(32, visual.Root.Width - (visual.Time != null ? 98 : 28));
         var text = visual.ValueText.Text;
         if (string.IsNullOrEmpty(text))
             text = "--";
         var charCount = Math.Max(2, text.Length);
-        var byHeight = availH * 0.78;
+        var byHeight = availH * (visual.Time != null ? .67 : .64);
         var byWidth = availW / (charCount * 0.62);
-        var size = Math.Max(12, Math.Min(byHeight, byWidth)); // no hard max: grows with box
+        var size = Math.Max(12, Math.Min(byHeight, byWidth));
         visual.ValueText.FontSize = size;
-        visual.ValueText.HorizontalAlignment = HorizontalAlignment.Center;
-        visual.ValueText.TextAlignment = TextAlignment.Center;
+        visual.ValueText.HorizontalAlignment = _fitDefault ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        visual.ValueText.TextAlignment = _fitDefault ? TextAlignment.Left : TextAlignment.Center;
         visual.ValueText.VerticalAlignment = VerticalAlignment.Center;
         visual.ValueText.Foreground =
             visual.Layout.Binding.Kind == GaugeBindingKind.LiveChannel &&
@@ -798,6 +910,9 @@ public partial class DashboardPanel : UserControl
     {
         public DashboardGaugeLayout Layout { get; }
         public Border Root { get; }
+        public TextBlock? Time { get; set; }
+        public Border? Track { get; set; }
+        public Border? Progress { get; set; }
         public TextBlock TitleText { get; }
         public TextBlock ValueText { get; }
         public TextBlock UnitText { get; }

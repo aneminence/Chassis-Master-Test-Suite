@@ -29,34 +29,48 @@
          主布局
          ================================================================ -->
 
-    <Grid Margin="10"
-          Background="{DynamicResource AppBackdropBrush}">
+    <Grid x:Name="WorkspaceFrame" Background="{DynamicResource AppBackdropBrush}">
 
-                <Grid.RowDefinitions>
+        <Grid.RowDefinitions>
             <!-- 0 toolbar -->
             <RowDefinition Height="Auto"/>
-            <!-- 1 top panels (Dashboard / Test Results / Map) -->
-            <RowDefinition x:Name="TopPanelsRow" Height="*" MinHeight="200"/>
-            <!-- 2 horizontal splitter -->
-            <RowDefinition Height="Auto"/>
-            <!-- 3 curves -->
-            <RowDefinition x:Name="CurvesRow" Height="*" MinHeight="240"/>
+            <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
+        <Border Grid.RowSpan="2" IsHitTestVisible="False" Background="{DynamicResource WorkspaceTexture}"/>
+
         <!-- ============================================================
-             行 0：顶部栏
-             ============================================================ -->
+        行 0：顶部栏
+        ============================================================ -->
 
-        <Border Grid.Row="0"
-                Background="{DynamicResource PanelBackground}"
-                BorderBrush="{DynamicResource BorderBrushSoft}"
-                BorderThickness="1"
-                CornerRadius="6"
-                Padding="14,9"
-                Margin="0,0,0,8">
-
-            <Grid>
-
+        <!-- One continuous material across the drag strip and command row. -->
+        <Border Background="{DynamicResource WorkspaceChrome}" BorderBrush="{DynamicResource WorkspaceEdge}"
+                BorderThickness="0,0,0,1" IsHitTestVisible="False"/>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid x:Name="WindowCaption" Height="32" Background="Transparent">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Border x:Name="SystemMenuIcon" Width="28" Height="24" Background="Transparent">
+                        <Image Source="{Binding Icon, RelativeSource={RelativeSource AncestorType=Window}}"
+                               Width="16" Height="16" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    </Border>
+                    <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}"
+                               VerticalAlignment="Center" Foreground="{DynamicResource TextSecondary}"
+                               Margin="2,0,0,0" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"/>
+                </StackPanel>
+                <StackPanel x:Name="WindowControls" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="WindowMinimize" Style="{StaticResource CaptionButton}"
+                            Content="&#xE921;" Click="WindowMinimize_Click"/>
+                    <Button x:Name="WindowMaximize" Style="{StaticResource CaptionButton}"
+                            Click="WindowMaximize_Click"/>
+                    <Button x:Name="WindowClose" Style="{StaticResource CaptionCloseButton}"
+                            Content="&#xE8BB;" Click="WindowClose_Click"/>
+                </StackPanel>
+            </Grid>
+            <Grid x:Name="TopBar" Grid.Row="1" Margin="18,2,18,9" SizeChanged="TopBar_SizeChanged">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
@@ -65,18 +79,18 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Logo + VBTS-style actions + mode tools + file chips -->
-                <StackPanel Grid.Column="0"
+                <StackPanel x:Name="TopCommands" Grid.Column="0"
                             Orientation="Horizontal"
                             VerticalAlignment="Center">
 
                     <TextBlock Text="CMTS"
-                               Foreground="{DynamicResource AccentBrush}"
+                               Foreground="{DynamicResource WorkspaceGold}"
                                FontSize="19"
                                FontWeight="Bold"
                                FontStyle="Italic"
                                VerticalAlignment="Center"/>
 
-                    <Border Width="1"
+                    <Border x:Name="BrandDivider" Width="1"
                             Height="20"
                             Background="{DynamicResource ToolButtonBorder}"
                             Margin="12,0,10,0"
@@ -90,14 +104,14 @@
                           VerticalAlignment="Center"
                           Style="{StaticResource DarkMenuStyle}">
                         <MenuItem x:Name="LayoutMenuRoot"
-                                  Header="Layout ▾"
+                                  Header="Layout"
                                   Style="{StaticResource DarkTopMenuItemStyle}"
                                   ToolTip="Show or hide workspace panels">
                             <MenuItem Style="{StaticResource LayoutMapHostMenuItemStyle}"
                                       StaysOpenOnClick="True"
                                       Focusable="False">
                                 <MenuItem.Header>
-                                    <Border Background="{DynamicResource MenuDropdownBackground}"
+                                    <Border Background="Transparent"
                                             BorderBrush="{DynamicResource ToolButtonBorder}"
                                             BorderThickness="0"
                                             Padding="6"
@@ -186,7 +200,7 @@
                                                     MouseLeftButtonUp="LayoutReset_Click">
                                                 <TextBlock Text="Reset"
                                                            Foreground="{DynamicResource LayoutInactiveForeground}"
-                                                           FontSize="11"
+                                                           FontSize="12"
                                                            FontStyle="Italic"
                                                            HorizontalAlignment="Center"
                                                            VerticalAlignment="Center"/>
@@ -195,31 +209,30 @@
                                     </Border>
                                 </MenuItem.Header>
                             </MenuItem>
+                            <MenuItem x:Name="ColumnsDockItem" Style="{StaticResource DarkMenuItemStyle}" Click="ChangeDockLayout"/>
+                            <MenuItem x:Name="UndoDockItem" Style="{StaticResource DarkMenuItemStyle}" Click="ChangeDockLayout"/>
+                            <MenuItem x:Name="SaveDockItem" Style="{StaticResource DarkMenuItemStyle}" Click="ChangeDockLayout"/>
+                            <MenuItem x:Name="LoadDockItem" Style="{StaticResource DarkMenuItemStyle}" Click="ChangeDockLayout"/>
                         </MenuItem>
                     </Menu>
-<Button x:Name="LoadVboButton"
-                            Content="Load"
-                            Style="{StaticResource ToolButtonStyle}"
-                            Margin="0,0,4,0"
-                            Padding="12,4"
-                            Click="OpenVboButton_Click"
-                            ToolTip="Open VBO file(s)"/>
-
-                    <Button x:Name="OnlineModeButton"
-                            Content="Online"
-                            Style="{StaticResource NavButtonActiveStyle}"
-                            Margin="0,0,4,0"
-                            Padding="12,4"
-                            Click="OnlineModeButton_Click"
-                            ToolTip="Remote live data (UDP / GSpot / Simulator)"/>
-
-                    <Button x:Name="OfflineModeButton"
-                            Content="Offline"
-                            Style="{StaticResource NavButtonStyle}"
-                            Margin="0,0,4,0"
-                            Padding="12,4"
-                            Click="OfflineModeButton_Click"
-                            ToolTip="VBO replay and multi-file compare"/>
+                    <Border x:Name="LayoutDivider" Style="{StaticResource HeaderDivider}" Margin="4,0,12,0"/>
+                    <Border x:Name="ModeSwitch" Style="{StaticResource SegmentGroup}" Margin="0,0,14,0">
+                        <UniformGrid Rows="1">
+                            <Button x:Name="OnlineModeButton" Content="Online" Style="{StaticResource NavButtonActiveStyle}"
+                                    Click="OnlineModeButton_Click" ToolTip="Remote live data"/>
+                            <Button x:Name="OfflineModeButton" Content="Offline" Style="{StaticResource NavButtonStyle}"
+                                    Click="OfflineModeButton_Click" ToolTip="Replay and compare"/>
+                        </UniformGrid>
+                    </Border>
+                    <Border Background="{DynamicResource ToolButtonBackground}" CornerRadius="5" Margin="0,0,8,0"
+                            BorderThickness="1" BorderBrush="{DynamicResource ToolButtonBorder}" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="LoadVboButton" Tag="&#xE8E5;" Content="Load" Height="28" Margin="0"
+                                    Style="{StaticResource WorkspaceCommand}" Click="OpenVboButton_Click"/>
+                            <Button x:Name="LoadOptions" Style="{StaticResource ThemeSplitChevronStyle}" Height="28"
+                                    FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Content="&#xE70D;" Click="LoadOptions_Click"/>
+                        </StackPanel>
+                    </Border>
 
                     <Button x:Name="RecordAgainButton"
                             Content="New run"
@@ -228,25 +241,13 @@
                             Margin="0,0,8,0"
                             Click="RecordAgainButton_Click"/>
 
-                    <Button x:Name="ClearOfflineButton"
-                            Content="Clear"
-                            Style="{StaticResource ToolButtonStyle}"
-                            Foreground="{DynamicResource DangerHoverForeground}"
-                            Margin="0,0,8,0"
-                            Click="CloseAllVboButton_Click"
-                            ToolTip="Close all opened VBO files"/>
+                    <Button x:Name="ClearOfflineButton" Content="Clear" Style="{StaticResource WorkspaceCommand}"
+                            Click="CloseAllVboButton_Click" ToolTip="Close all opened files"/>
+                    <Border Style="{StaticResource HeaderDivider}"/>
+                </StackPanel>
 
-                    <!-- Online tools (UDP / GSpot / Simulator) -->
-                    <StackPanel x:Name="OnlineToolsPanel"
-                                Orientation="Horizontal"
-                                VerticalAlignment="Center">
-
-                        <Border Width="1"
-                                Height="18"
-                                Background="{DynamicResource ToolButtonBorder}"
-                                Margin="0,0,8,0"
-                                VerticalAlignment="Center"/>
-
+                <StackPanel x:Name="OnlineToolsPanel" Grid.Column="1" VerticalAlignment="Center">
+                    <ToolBar Style="{StaticResource WorkspaceCommands}">
                         <Button x:Name="UdpSourceButton"
                                 Content="UDP"
                                 Style="{StaticResource ToolButtonStyle}"
@@ -296,15 +297,23 @@
                                 Foreground="{DynamicResource DangerHoverForeground}"
                                 Click="StopOnlineButton_Click"
                                 ToolTip="Stop the current online data source"/>
-                    </StackPanel>
-
+                    </ToolBar>
                 </StackPanel>
+                <DockPanel Grid.Column="1" VerticalAlignment="Center" ClipToBounds="True"
+                           Visibility="{Binding Visibility,ElementName=ActiveFileCaption}">
+                    <TextBlock Text="&#xE8A5;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextSecondary}" FontSize="15" Margin="6,0,9,0"/>
+                    <TextBlock x:Name="ActiveFileCaption" TextTrimming="CharacterEllipsis" FontSize="14" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextBright}" Visibility="Collapsed" VerticalAlignment="Center"
+                               ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+                </DockPanel>
 
-<StackPanel Grid.Column="2"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center"
-                            Margin="12,0,16,0">
+                <Grid Grid.Column="2" ClipToBounds="True" VerticalAlignment="Center" Margin="12,0,16,0">
 
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
                     <Ellipse x:Name="ConnectionDot"
                              Width="7"
                              Height="7"
@@ -312,683 +321,587 @@
                              VerticalAlignment="Center"
                              Margin="0,0,6,0"/>
 
-                    <TextBlock x:Name="ConnectionStatusText"
+                    <TextBlock Grid.Column="1" x:Name="ConnectionStatusText" MaxWidth="168" TextTrimming="CharacterEllipsis"
                                Text="Offline"
                                Foreground="{DynamicResource TextSecondary}"
-                               FontSize="11"
+                               FontSize="12"
                                VerticalAlignment="Center"
                                ToolTip="数据源连接状态"/>
 
-                </StackPanel>
+                </Grid>
 
                 <!-- 右侧：录制控制 + 时钟 -->
-                                <StackPanel Grid.Column="3"
+                <StackPanel x:Name="RecordTools" Grid.Column="3" HorizontalAlignment="Right" ClipToBounds="True"
                             Orientation="Horizontal"
                             VerticalAlignment="Center">
 
-                    <!-- Language split-button: left toggles 中↔EN, right chevron = other languages -->
-                    <Border x:Name="LanguageSplitBorder"
-                            Style="{StaticResource ThemeSplitBorderActiveStyle}"
-                            Height="26"
-                            Margin="0,0,4,0"
-                            VerticalAlignment="Center">
+                    <Button IsEnabled="False" x:Name="AllRecordMenu" Tag="&#xE7C8;" Style="{StaticResource OutlinedCommand}"
+                            Click="AllRecordMenu_Click" ToolTipService.ShowOnDisabled="True" Margin="0,0,8,0">
                         <StackPanel Orientation="Horizontal">
-                            <Button x:Name="LanguageToggleButton"
-                                    Content="中"
-                                    Style="{StaticResource ThemeSplitPartStyle}"
-                                    Height="24"
-                                    Width="40"
-                                    Click="LanguageToggle_Click"
-                                    ToolTip="切换中文 / 英文"
-                                    VerticalAlignment="Center"/>
-                            <Border Width="1"
-                                    Margin="0,4"
-                                    Background="{DynamicResource ToolButtonBorder}"
-                                    VerticalAlignment="Stretch"/>
-                            <Button x:Name="LanguageMoreButton"
-                                    Content="▾"
-                                    Style="{StaticResource ThemeSplitChevronStyle}"
-                                    Height="24"
-                                    Click="LanguageMore_Click"
-                                    ToolTip="其它语言"
-                                    VerticalAlignment="Center">
-                                <Button.ContextMenu>
-                                    <ContextMenu x:Name="LanguageMoreMenu"
-                                                 Background="{DynamicResource PanelBackground}"
-                                                 BorderBrush="{DynamicResource ToolButtonBorder}"
-                                                 BorderThickness="1">
-                                        <MenuItem x:Name="LangZhItem"
-                                                  Header="中文"
-                                                  Style="{StaticResource DarkMenuItemStyle}"
-                                                  Click="LangZh_Click"/>
-                                        <MenuItem x:Name="LangEnItem"
-                                                  Header="English"
-                                                  Style="{StaticResource DarkMenuItemStyle}"
-                                                  Click="LangEn_Click"/>
-                                        <Separator/>
-                                        <MenuItem x:Name="LangMorePlaceholderItem"
-                                                  Header="更多语言…"
-                                                  Style="{StaticResource DarkMenuItemStyle}"
-                                                  IsEnabled="False"/>
-                                    </ContextMenu>
-                                </Button.ContextMenu>
-                            </Button>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Theme split-button: left toggles Light↔Dark, right chevron = other themes -->
-                    <Border x:Name="ThemeSplitBorder"
-                            Style="{StaticResource ThemeSplitBorderActiveStyle}"
-                            Height="26"
-                            Margin="0,0,10,0"
-                            VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal">
-                            <Button x:Name="ThemeToggleButton"
-                                    Content="暗"
-                                    Style="{StaticResource ThemeSplitPartStyle}"
-                                    Height="24"
-                                    Width="44"
-                                    Click="ThemeToggle_Click"
-                                    ToolTip="切换明亮 / 暗黑"
-                                    VerticalAlignment="Center"/>
-                            <Border Width="1"
-                                    Margin="0,4"
-                                    Background="{DynamicResource ToolButtonBorder}"
-                                    VerticalAlignment="Stretch"/>
-                            <Button x:Name="ThemeMoreButton"
-                                    Content="▾"
-                                    Style="{StaticResource ThemeSplitChevronStyle}"
-                                    Height="24"
-                                    Click="ThemeMore_Click"
-                                    ToolTip="其它主题"
-                                    VerticalAlignment="Center">
-                                <Button.ContextMenu>
-                                    <ContextMenu x:Name="ThemeMoreMenu"
-                                                 Background="{DynamicResource PanelBackground}"
-                                                 BorderBrush="{DynamicResource ToolButtonBorder}"
-                                                 BorderThickness="1">
-                                        <MenuItem x:Name="ThemeIconGoldItem"
-                                                  Header="图标暖金"
-                                                  Style="{StaticResource DarkMenuItemStyle}"
-                                                  IsCheckable="True"
-                                                  Click="ThemeIconGold_Click"
-                                                  ToolTip="Warm gold dark chrome (VI Variant D)"/>
-                                        <MenuItem x:Name="ThemeGlassItem"
-                                                  Header="半透明玻璃"
-                                                  Style="{StaticResource DarkMenuItemStyle}"
-                                                  IsCheckable="True"
-                                                  Click="ThemeGlass_Click"
-                                                  ToolTip="Layered translucent dark glass"/>
-                                        <MenuItem x:Name="ThemeCustomItem"
-                                                  Header="自定义…"
-                                                  Style="{StaticResource DarkMenuItemStyle}"
-                                                  IsEnabled="False"
-                                                  Click="ThemeCustom_Click"
-                                                  ToolTip="Custom theme colors (placeholder)"/>
-                                    </ContextMenu>
-                                </Button.ContextMenu>
-                            </Button>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Width="1"
-                            Height="18"
-                            Background="{DynamicResource ToolButtonBorder}"
-                            Margin="0,0,10,0"
-                            VerticalAlignment="Center"/>
-
-                    <Button x:Name="RecordButton"
-
-                            Style="{StaticResource ToolButtonStyle}"
-                            Foreground="{DynamicResource DangerHoverForeground}"
-                            Margin="0,0,6,0"
-                            Click="RecordButton_Click">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock x:Name="RecordGlyphText"
-                                       Text="●"
-                                       Margin="0,0,5,0"
-                                       VerticalAlignment="Center"/>
-                            <TextBlock x:Name="RecordLabelText"
-                                       Text="Start"
-                                       VerticalAlignment="Center"/>
+                            <TextBlock x:Name="AllRecordText" VerticalAlignment="Center"/>
+                            <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
+                                       Margin="9,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-
-                    <Button x:Name="StopRecordButton"
-                            Content="■ Stop"
-                            Style="{StaticResource ToolButtonStyle}"
-                            Foreground="{DynamicResource TextSecondary}"
-                            IsEnabled="False"
-                            Margin="0,0,14,0"
-                            Click="StopRecordButton_Click"/>
-
+                    <Border CornerRadius="5" BorderThickness="1" BorderBrush="{DynamicResource ToolButtonBorder}"
+                            VerticalAlignment="Center" Background="{DynamicResource ToolButtonBackground}">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="RecordButton" Style="{StaticResource WorkspaceCommand}" Margin="0" Height="28"
+                                    Click="RecordButton_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="RecordGlyphText" Text="◉" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="RecordLabelText" Text="Start" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="FocusRecordOptions" Style="{StaticResource ThemeSplitChevronStyle}"
+                                    Height="28" Content="&#xE70D;" FontSize="10" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                    Click="FocusRecordOptions_Click"/>
+                        </StackPanel>
+                    </Border>
+                    <Button x:Name="StopRecordButton" Content="■ Stop" IsEnabled="False" Margin="4,0,0,0"
+                            Click="StopRecordButton_Click" Foreground="{DynamicResource DangerHoverForeground}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource OutlinedCommand}">
+                                <Style.Triggers>
+                                    <Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Border Style="{StaticResource HeaderDivider}"/>
                     <TextBlock x:Name="ElapsedLabelText"
                                Text="Elapsed"
                                Foreground="{DynamicResource TextMuted}"
-                               FontSize="10"
-                               Width="54"
+                               FontSize="12"
+                               MinWidth="30"
                                TextAlignment="Right"
                                VerticalAlignment="Center"
                                Margin="0,0,5,0"/>
 
-                    <TextBlock x:Name="ElapsedTimeText"
+                    <TextBlock x:Name="ElapsedTimeText" ToolTip="{Binding Text, ElementName=ElapsedLabelText}"
                                Text="--"
                                Foreground="{DynamicResource TextSecondary}"
                                FontSize="12"
                                FontFamily="Consolas"
-                               Width="78"
+                               MinWidth="26"
                                TextAlignment="Left"
                                VerticalAlignment="Center"
-                               Margin="0,0,14,0"/>
+                               Margin="0,0,2,0"/>
 
-                    <TextBlock x:Name="ClockText"
-                               Text="--"
-                               Foreground="{DynamicResource TextBright}"
-                               FontSize="12"
-                               FontFamily="Consolas"
-                               VerticalAlignment="Center"/>
+                    <Border Style="{StaticResource HeaderDivider}"/>
+                    <!-- Keep one live copy of each control when the trailing groups move into More. -->
+                    <ToolBar x:Name="PreferencesBar" Style="{StaticResource WorkspaceCommands}" Tag="ExplicitOverflow">
+                        <StackPanel x:Name="AppearanceTools" Orientation="Horizontal" ToolBar.OverflowMode="Never">
+                            <!-- Language split-button: left toggles 中↔EN, right chevron = other languages -->
+                            <Border x:Name="LanguageSplitBorder"
+                                    Background="Transparent"
+                                    Height="30"
+                                    Margin="0,0,4,0"
+                                    VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="LanguageToggleButton"
+                                            Content="中"
+                                            Style="{StaticResource ThemeSplitPartStyle}"
+                                            Height="28"
+                                            Width="40"
+                                            Click="LanguageToggle_Click"
+                                            ToolTip="切换中文 / 英文"
+                                            VerticalAlignment="Center"/>
 
+                                    <Button x:Name="LanguageMoreButton"
+                                            Content="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
+                                            Style="{StaticResource ThemeSplitChevronStyle}"
+                                            Height="28"
+                                            Click="LanguageMore_Click"
+                                            ToolTip="其它语言"
+                                            VerticalAlignment="Center">
+                                        <Button.ContextMenu>
+                                            <ContextMenu x:Name="LanguageMoreMenu"
+                                                         Background="{DynamicResource PanelBackground}"
+                                                         BorderBrush="{DynamicResource ToolButtonBorder}"
+                                                         BorderThickness="1">
+                                                <MenuItem x:Name="LangZhItem"
+                                                          Header="中文"
+                                                          Style="{StaticResource DarkMenuItemStyle}"
+                                                          Click="LangZh_Click"/>
+                                                <MenuItem x:Name="LangEnItem"
+                                                          Header="English"
+                                                          Style="{StaticResource DarkMenuItemStyle}"
+                                                          Click="LangEn_Click"/>
+                                                <Separator/>
+                                                <MenuItem x:Name="LangMorePlaceholderItem"
+                                                          Header="更多语言…"
+                                                          Style="{StaticResource DarkMenuItemStyle}"
+                                                          IsEnabled="False"/>
+                                            </ContextMenu>
+                                        </Button.ContextMenu>
+                                    </Button>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Theme split-button: left toggles Light↔Dark, right chevron = other themes -->
+                            <Border x:Name="ThemeSplitBorder"
+                                    Background="Transparent"
+                                    Height="30"
+                                    Margin="0,0,10,0"
+                                    VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="ThemeIcon" Margin="6,0,0,0" Text="&#xE708;" FontSize="14" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextSecondary}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+                                    <Button x:Name="ThemeToggleButton"
+                                            Content="暗"
+                                            Style="{StaticResource ThemeSplitPartStyle}"
+                                            Height="28"
+                                            Width="58"
+                                            Click="ThemeToggle_Click"
+                                            ToolTip="切换明亮 / 暗黑"
+                                            VerticalAlignment="Center"/>
+
+                                    <Button x:Name="ThemeMoreButton"
+                                            Content="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
+                                            Style="{StaticResource ThemeSplitChevronStyle}"
+                                            Height="28"
+                                            Click="ThemeMore_Click"
+                                            ToolTip="其它主题"
+                                            VerticalAlignment="Center">
+                                        <Button.ContextMenu>
+                                            <ContextMenu x:Name="ThemeMoreMenu"
+                                                         Background="{DynamicResource PanelBackground}"
+                                                         BorderBrush="{DynamicResource ToolButtonBorder}"
+                                                         BorderThickness="1">
+                                                <MenuItem x:Name="ThemeIconGoldItem"
+                                                          Header="图标暖金"
+                                                          Style="{StaticResource DarkMenuItemStyle}"
+                                                          IsCheckable="True"
+                                                          Click="ThemeIconGold_Click"
+                                                          ToolTip="Warm gold dark chrome (VI Variant D)"/>
+                                                <MenuItem x:Name="ThemeGlassItem"
+                                                          Header="半透明玻璃"
+                                                          Style="{StaticResource DarkMenuItemStyle}"
+                                                          IsCheckable="True"
+                                                          Click="ThemeGlass_Click"
+                                                          ToolTip="Layered translucent dark glass"/>
+                                                <MenuItem x:Name="ThemeCustomItem"
+                                                          Header="自定义…"
+                                                          Style="{StaticResource DarkMenuItemStyle}"
+                                                          IsEnabled="False"
+                                                          Click="ThemeCustom_Click"
+                                                          ToolTip="Custom theme colors (placeholder)"/>
+                                                <Separator/>
+                                                <MenuItem x:Name="MaterialGoldItem" Tag="GoldVein" IsCheckable="True"
+                                                          Style="{StaticResource DarkMenuItemStyle}" Click="Material_Click"/>
+                                                <MenuItem x:Name="MaterialStoneItem" Tag="Obsidian" IsCheckable="True"
+                                                          Style="{StaticResource DarkMenuItemStyle}" Click="Material_Click"/>
+                                                <MenuItem x:Name="MaterialWoodItem" Tag="Ebony" IsCheckable="True"
+                                                          Style="{StaticResource DarkMenuItemStyle}" Click="Material_Click"/>
+                                                <MenuItem x:Name="MaterialNoneItem" Tag="None" IsCheckable="True"
+                                                          Style="{StaticResource DarkMenuItemStyle}" Click="Material_Click"/>
+                                            </ContextMenu>
+                                        </Button.ContextMenu>
+                                    </Button>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel x:Name="ClockTools" Orientation="Horizontal" ToolBar.OverflowMode="Never">
+                            <Border x:Name="ClockDivider" Style="{StaticResource HeaderDivider}"/>
+                            <TextBlock x:Name="ClockText"
+                                       Text="--"
+                                       Foreground="{DynamicResource TextBright}"
+                                       FontSize="12"
+                                       FontFamily="Consolas"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </ToolBar>
                 </StackPanel>
 
             </Grid>
-
-        </Border>
-
-        <!-- ============================================================
-             行 2：上方三区（① Dashboard / ② Test Results / ③ Track Map）
-             ============================================================ -->
-
-        <Grid Grid.Row="1">
-
-            <!-- Dashboard 页：上方三区 -->
-            <Grid x:Name="DashboardPage">
-
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="DashboardColumn" Width="1.2*" MinWidth="280"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition x:Name="TestResultsColumn" Width="1*" MinWidth="260"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition x:Name="MapColumn" Width="1.6*" MinWidth="300"/>
-            </Grid.ColumnDefinitions>
-
-            <!-- ① Dashboard -->
-            <controls:DashboardPanel x:Name="DashboardPanelControl"
-                                     Grid.Column="0"
-                                     Margin="0,0,4,0"/>
-
-            <!-- 竖向分隔条 1 -->
-            <GridSplitter x:Name="DashboardSplitter"
-                          Grid.Column="1"
-                          Width="6"
-                          HorizontalAlignment="Stretch"
-                          VerticalAlignment="Stretch"
-                          Style="{StaticResource SplitterStyle}"/>
-
-            <!-- ② Test Results -->
-            <controls:TestResultsPanel x:Name="TestResultsPanelControl"
-                                       Grid.Column="2"
-                                       Margin="4,0,4,0"/>
-
-            <!-- 竖向分隔条 2 -->
-            <GridSplitter x:Name="MapSplitter"
-                          Grid.Column="3"
-                          Width="6"
-                          HorizontalAlignment="Stretch"
-                          VerticalAlignment="Stretch"
-                          Style="{StaticResource SplitterStyle}"/>
-
-            <!-- ③ Track Map -->
-            <controls:TrackMapPanel x:Name="TrackMapPanelControl"
-                                    Grid.Column="4"
-                                    Margin="4,0,0,0"/>
-
-            </Grid>
-
-            <!-- Replay 页 -->
-            <Border x:Name="ReplayPage"
-                    Background="{DynamicResource PanelBackground}"
-                    BorderBrush="{DynamicResource BorderBrushSoft}"
-                    BorderThickness="1"
-                    CornerRadius="6"
-                    Visibility="Collapsed"
-                    Margin="0,0,0,4">
-
-                <StackPanel Margin="24,20,24,20">
-
-                    <TextBlock x:Name="ReplayTitleText"
-                               Text="▷  Replay"
-                               FontSize="15"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimary}"/>
-
-                    <TextBlock x:Name="ReplayHintText"
-                               Text="Load a recorded VBO file and analyse it offline."
-                               FontSize="11"
-                               Foreground="{DynamicResource TextSecondary}"
-                               Margin="0,6,0,18"/>
-
-                    <StackPanel Orientation="Horizontal">
-
-                        <Button x:Name="ReplayPageOpenVboButton"
-                                Content="📂  Open VBO…"
-                                Style="{StaticResource ToolButtonStyle}"
-                                Height="30"
-                                Padding="14,0"
-                                Click="OpenVboButton_Click"/>
-
-                        <TextBlock x:Name="ReplayFileText"
-                                   VerticalAlignment="Center"
-                                   Margin="16,0,0,0"
-                                   FontSize="11"
-                                   Foreground="{DynamicResource TextSecondary}"
-                                   Text="No file loaded"/>
-
-                    </StackPanel>
-
-                    <TextBlock x:Name="ReplayInfoText"
-                               Margin="0,16,0,0"
-                               FontSize="11"
-                               Foreground="{DynamicResource TextSecondary}"
-                               Text=""/>
-
-                </StackPanel>
-
-            </Border>
-
         </Grid>
+        <controls:DockWorkspace x:Name="DashboardPage" Grid.Row="1" Margin="6" ClipToBounds="True">
+            <controls:DashboardPanel x:Name="DashboardPanelControl"/>
+            <controls:TestResultsPanel x:Name="TestResultsPanelControl"/>
+            <controls:TrackMapPanel x:Name="TrackMapPanelControl"/>
+            <Border x:Name="CurvesPanelBorder"
 
-        <!-- ============================================================
-             行 3：横向分隔条（可拖动调整上下高度）
-             ============================================================ -->
+                    Background="{DynamicResource WorkspacePanel}"
+                    BorderBrush="{DynamicResource WorkspaceEdge}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="6">
 
-        <GridSplitter x:Name="CurvesRowSplitter"
-                      Grid.Row="2"
-                      Height="6"
-                      HorizontalAlignment="Stretch"
-                      VerticalAlignment="Stretch"
-                      Margin="0,3,0,3"
-                      Style="{StaticResource SplitterStyle}"/>
-
-        <!-- ============================================================
-             行 4：下方曲线区（④ Test Data Curves）
-
-             原有多 Plot / 多 Channel 功能全部保留。
-             内部独立 ScrollViewer：溢出时只滚动本区域，
-             上方三个区域固定不动。
-             ============================================================ -->
-
-        <Border x:Name="CurvesPanelBorder"
-                Grid.Row="3"
-                Background="{DynamicResource PanelBackground}"
-                BorderBrush="{DynamicResource BorderBrushSoft}"
-                BorderThickness="1"
-                CornerRadius="6"
-                Padding="14,10">
-
-            <Grid>
-
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                </Grid.RowDefinitions>
-
-                <!--  曲线区标题栏  -->
-
-                <Grid Grid.Row="0"
-                      Margin="0,0,0,8">
+                <Grid>
 
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*" MinWidth="0"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="36"/>
-                    </Grid.ColumnDefinitions>
 
-                    <!-- 标题 -->
-                    <StackPanel Grid.Column="0"
-                                Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                Margin="0,0,32,0">
+                    <!--  曲线区标题栏  -->
+                    <Grid Grid.Row="0" Margin="-6,-6,-6,6" Height="48" Background="Transparent" Tag="DockHandle">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="40"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.ColumnSpan="3" CornerRadius="7,7,0,0" IsHitTestVisible="False"
+                                Background="{DynamicResource WorkspaceHeader}"/>
+                        <StackPanel Orientation="Horizontal" Margin="13,0,12,0" Cursor="Hand" VerticalAlignment="Center" Background="Transparent">
+                            <TextBlock Text="&#xE9D2;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource WorkspaceGold}" FontSize="17" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                            <TextBlock x:Name="CurvesTitleText"
+                                       Text="Test Data Curves"
+                                       Foreground="{DynamicResource TextPrimary}"
+                                       FontSize="16"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <DockPanel Grid.Column="1" x:Name="PlotCommandHost" SizeChanged="PlotCommandHost_SizeChanged">
+                            <StackPanel x:Name="PlotActions" DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="HeaderAddPlot" Style="{StaticResource OutlinedCommand}" Tag="&#xE710;" Click="HeaderAddPlot_Click"/>
+                            <Button x:Name="HeaderChannels" Style="{StaticResource OutlinedCommand}" Tag="&#xE713;" Click="HeaderChannels_Click"/>
+                            </StackPanel>
+                        <ToolBar x:Name="PlotTools" Style="{StaticResource WorkspaceCommands}">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Style="{StaticResource HeaderDivider}"/>
+                                <TextBlock x:Name="XAxisLabelText"
+                                           Text="X Axis"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0"/>
 
-                        <TextBlock Text="⌁"
-                                   Foreground="{DynamicResource TextSecondary}"
-                                   FontSize="14"
-                                   Margin="0,0,8,0"
-                                   VerticalAlignment="Center"/>
-
-                        <TextBlock x:Name="CurvesTitleText"
-                                   Text="Test Data Curves"
-                                   Foreground="{DynamicResource TextPrimary}"
-                                   FontSize="14"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center"/>
-
-                    </StackPanel>
-
-                    <!-- 参数控件 -->
-                    <StackPanel Grid.Column="1"
-                                Orientation="Horizontal"
-                                VerticalAlignment="Center">
-
-                        <!-- X Axis -->
-                        <TextBlock x:Name="XAxisLabelText"
-                                   Text="X Axis"
-                                   Foreground="{DynamicResource TextSecondary}"
-                                   FontSize="11"
-                                   VerticalAlignment="Center"
-                                   Margin="0,0,6,0"/>
-
-                        <ComboBox x:Name="XAxisSelector"
-                                  Width="130"
-                                  Style="{StaticResource DarkComboBoxStyle}"
-                                  SelectionChanged="AxisSelector_SelectionChanged"
-                                  Margin="0,0,16,0"/>
-
-                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <ComboBox x:Name="XAxisSelector"
+                                          Width="125"
+                                          Style="{StaticResource DarkComboBoxStyle}"
+                                          SelectionChanged="AxisSelector_SelectionChanged"
+                                          Margin="0,0,16,0"/>
+                            </StackPanel>
                             <CheckBox x:Name="XAxisAutoScaleCheckBox"
                                       Content="X Auto Scale"
                                       Style="{StaticResource DarkCheckBoxStyle}"
                                       IsChecked="True"
                                       Checked="CurveXMode_Changed"
                                       Unchecked="CurveXMode_Changed"/>
-                            <CheckBox x:Name="FollowMinuteCheckBox"
+                            <CheckBox x:Name="FollowMinuteCheckBox" ToolTipService.ShowOnDisabled="True"
                                       Content="Follow last 1 min"
-                                      Margin="0,2,0,0"
+                                      Margin="10,0,12,0"
                                       Style="{StaticResource DarkCheckBoxStyle}"
                                       Checked="CurveXMode_Changed"
                                       Unchecked="CurveXMode_Changed"/>
-                        </StackPanel>
+                            <Button x:Name="ResetViewButton" Tag="&#xE72C;"
+                                    Content="Reset View"
+                                    Style="{StaticResource WorkspaceCommand}"
+                                    Margin="0,0,6,0"
+                                    Click="ResetViewButton_Click"/>
 
-                        <!-- Left actions: Reset View → Mark Region → Add Gate -->
-                        <Button x:Name="ResetViewButton"
-                                Content="Reset View"
-                                Style="{StaticResource ToolButtonStyle}"
-                                Margin="0,0,6,0"
-                                Click="ResetViewButton_Click"/>
+                            <Button x:Name="MarkRegionButton" Tag="&#xE8A7;"
+                                    Content="Mark Region"
+                                    Style="{StaticResource WorkspaceCommand}"
+                                    Margin="0,0,6,0"
+                                    Click="MarkRegionButton_Click"
+                                    ToolTip="Place two boundaries for min/max/average measurement"/>
 
-                        <Button x:Name="MarkRegionButton"
-                                Content="Mark Region"
-                                Style="{StaticResource ToolButtonStyle}"
-                                Margin="0,0,6,0"
-                                Click="MarkRegionButton_Click"
-                                ToolTip="Place two boundaries for min/max/average measurement"/>
+                            <Button x:Name="AddGateAtCursorButton" Tag="&#xE7C1;"
+                                    Content="Add Gate"
+                                    Style="{StaticResource WorkspaceCommand}"
+                                    Margin="0,0,6,0"
+                                    Click="AddGateAtCursorButton_Click"
+                                    ToolTip="Add a gate at the yellow cursor and sync to the map"/>
+                            <DockPanel x:Name="CurveFilesBar" MaxWidth="436"
+                                       Margin="8,0,8,0"
+                                       VerticalAlignment="Center"
+                                       LastChildFill="True">
+                                <TextBlock x:Name="FilesLabelText"
+                                           DockPanel.Dock="Left"
+                                           Text="Files"
+                                           Foreground="{DynamicResource TextMuted}"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,8,0"/>
+                                <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                              VerticalScrollBarVisibility="Disabled">
+                                    <StackPanel x:Name="OfflineFilesPanel"
+                                                Orientation="Horizontal"/>
+                                </ScrollViewer>
+                            </DockPanel>
+                            <Button ToolBar.OverflowMode="Always" x:Name="AddKmlMarkButton"
+                                    Content="Add Mark"
+                                    Style="{StaticResource WorkspaceCommand}"
+                                    Margin="0,0,6,0"
+                                    Click="AddKmlMarkButton_Click"
+                                    ToolTip="Add an independent cut mark at the current cursor"/>
 
-                        <Button x:Name="AddGateAtCursorButton"
-                                Content="Add Gate"
-                                Style="{StaticResource ToolButtonStyle}"
-                                Margin="0,0,6,0"
-                                Click="AddGateAtCursorButton_Click"
-                                ToolTip="Add a gate at the yellow cursor and sync to the map"/>
+                            <Button ToolBar.OverflowMode="Always" x:Name="RemoveKmlMarkButton"
+                                    Content="Remove Mark"
+                                    Style="{StaticResource WorkspaceCommand}"
+                                    Margin="0,0,6,0"
+                                    Click="RemoveKmlMarkButton_Click"
+                                    ToolTip="Remove the selected cut mark"/>
 
-                    </StackPanel>
+                            <Button ToolBar.OverflowMode="Always" x:Name="CutKmlButton"
+                                    Content="Cut ▾"
+                                    Style="{StaticResource WorkspaceCommand}"
+                                    Click="CutKmlButton_Click"
+                                    ToolTip="Cut the selected KML into a new file">
+                                <Button.ContextMenu>
+                                    <ContextMenu x:Name="CutKmlMenu"
+                                                 Background="{DynamicResource PanelBackground}"
+                                                 BorderBrush="{DynamicResource ToolButtonBorder}"
+                                                 BorderThickness="1">
+                                        <MenuItem x:Name="CutBeforeCursorItem"
+                                                  Header="Before Cursor"
+                                                  Style="{StaticResource DarkMenuItemStyle}"
+                                                  Tag="BeforeCursor"
+                                                  Click="CutKmlMenuItem_Click"/>
+                                        <MenuItem x:Name="CutAfterCursorItem"
+                                                  Header="After Mark"
+                                                  Style="{StaticResource DarkMenuItemStyle}"
+                                                  Tag="AfterCursor"
+                                                  Click="CutKmlMenuItem_Click"/>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                            </Button>
 
-                    <!-- Mark / cut edit actions: right-aligned before Rx/Maximize -->
-                    <StackPanel Grid.Column="3"
-                                Orientation="Horizontal"
-                                HorizontalAlignment="Right"
+                            <TextBlock x:Name="KmlModifiedText"
+                                       Text="File modified"
+                                       Foreground="{DynamicResource AccentBrush}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       Margin="10,0,6,0"
+                                       Visibility="Collapsed"/>
+
+                            <Button x:Name="SaveKmlAsButton"
+                                    Content="Save As…"
+                                    Style="{StaticResource WorkspaceCommand}"
+                                    Click="SaveKmlAsButton_Click"
+                                    ToolTip="Save the edited KML to a new file"
+                                    Visibility="Collapsed"/>
+                            <StackPanel ToolBar.OverflowMode="Always"
+                                        Orientation="Horizontal"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Center">
+
+                                <TextBlock Text="Rx"
+                                           Foreground="{DynamicResource TextMuted}"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,4,0"/>
+
+                                <TextBlock x:Name="ReceivedPacketsText"
+                                           Text="0"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           FontSize="12"
+                                           FontFamily="Consolas"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,10,0"/>
+
+                                <TextBlock Text="Lost"
+                                           Foreground="{DynamicResource TextMuted}"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,4,0"/>
+
+                                <TextBlock x:Name="LostPacketsText"
+                                           Text="0"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           FontSize="12"
+                                           FontFamily="Consolas"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,10,0"/>
+
+                                <TextBlock Text="OOO"
+                                           Foreground="{DynamicResource TextMuted}"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,4,0"/>
+
+                                <TextBlock x:Name="OutOfOrderPacketsText"
+                                           Text="0"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           FontSize="12"
+                                           FontFamily="Consolas"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,10,0"/>
+
+                                <!-- 保留但不在标题栏显示的计数控件 -->
+                                <TextBlock x:Name="ValidPacketsText"
+                                           Text="0"
+                                           Visibility="Collapsed"/>
+
+                            </StackPanel>
+                        </ToolBar>
+                        </DockPanel>
+                        <Button x:Name="CurvesMaximizeButton"
+                                Grid.Column="2"
+                                Content="{x:Null}"
+                                Style="{StaticResource HeaderButtonStyle}"
+                                Width="34"
+                                MinWidth="34"
+                                Padding="0"
+                                FontSize="14"
                                 VerticalAlignment="Center"
-                                Margin="8,0,8,0">
+                                HorizontalAlignment="Center"
+                                Panel.ZIndex="10"
+                                Click="CurvesMaximizeButton_Click"
+                                ToolTip="Expand this panel to fill the workspace"/>
+                    </Grid>
+                    <!--  离线播放栏（有可播数据时显示）  -->
+                    <Grid x:Name="PlaybackBar"
+                          Grid.Row="1"
+                          Margin="0,0,0,6"
+                          Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
 
-                        <Button x:Name="AddKmlMarkButton"
-                                Content="Add Mark"
-                                Style="{StaticResource ToolButtonStyle}"
-                                Margin="0,0,6,0"
-                                Click="AddKmlMarkButton_Click"
-                                ToolTip="Add an independent cut mark at the current cursor"/>
-
-                        <Button x:Name="RemoveKmlMarkButton"
-                                Content="Remove Mark"
-                                Style="{StaticResource ToolButtonStyle}"
-                                Margin="0,0,6,0"
-                                Click="RemoveKmlMarkButton_Click"
-                                ToolTip="Remove the selected cut mark"/>
-
-                        <Button x:Name="CutKmlButton"
-                                Content="Cut ▾"
-                                Style="{StaticResource ToolButtonStyle}"
-                                Click="CutKmlButton_Click"
-                                ToolTip="Cut the selected KML into a new file">
-                            <Button.ContextMenu>
-                                <ContextMenu x:Name="CutKmlMenu"
-                                             Background="{DynamicResource PanelBackground}"
-                                             BorderBrush="{DynamicResource ToolButtonBorder}"
-                                             BorderThickness="1">
-                                    <MenuItem x:Name="CutBeforeCursorItem"
-                                              Header="Before Cursor"
-                                              Style="{StaticResource DarkMenuItemStyle}"
-                                              Tag="BeforeCursor"
-                                              Click="CutKmlMenuItem_Click"/>
-                                    <MenuItem x:Name="CutAfterCursorItem"
-                                              Header="After Mark"
-                                              Style="{StaticResource DarkMenuItemStyle}"
-                                              Tag="AfterCursor"
-                                              Click="CutKmlMenuItem_Click"/>
-                                </ContextMenu>
-                            </Button.ContextMenu>
-                        </Button>
-
-                        <TextBlock x:Name="KmlModifiedText"
-                                   Text="File modified"
-                                   Foreground="{DynamicResource AccentBrush}"
-                                   FontSize="11"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center"
-                                   Margin="10,0,6,0"
-                                   Visibility="Collapsed"/>
-
-                        <Button x:Name="SaveKmlAsButton"
-                                Content="Save As…"
-                                Style="{StaticResource ToolButtonStyle}"
-                                Click="SaveKmlAsButton_Click"
-                                ToolTip="Save the edited KML to a new file"
-                                Visibility="Collapsed"/>
-
-                    </StackPanel>
-                    <!-- 右侧：网络质量 -->
-                    <!-- File list: always expanded, uses stretch column -->
-                <DockPanel x:Name="CurveFilesBar" Grid.Column="2"
-                           Margin="8,0,8,0"
-                           VerticalAlignment="Center"
-                           LastChildFill="True">
-                    <TextBlock x:Name="FilesLabelText"
-                               DockPanel.Dock="Left"
-                               Text="Files"
-                               Foreground="{DynamicResource TextMuted}"
-                               FontSize="10"
-                               VerticalAlignment="Center"
-                               Margin="0,0,8,0"/>
-                    <ScrollViewer HorizontalScrollBarVisibility="Auto"
-                                  VerticalScrollBarVisibility="Disabled">
-                        <StackPanel x:Name="OfflineFilesPanel"
-                                    Orientation="Horizontal"/>
-                    </ScrollViewer>
-                </DockPanel>
-
-                <StackPanel Grid.Column="4"
-                                Orientation="Horizontal"
-                                HorizontalAlignment="Right"
-                                VerticalAlignment="Center">
-
-                        <TextBlock Text="Rx"
-                                   Foreground="{DynamicResource TextMuted}"
-                                   FontSize="10"
-                                   VerticalAlignment="Center"
-                                   Margin="0,0,4,0"/>
-
-                        <TextBlock x:Name="ReceivedPacketsText"
-                                   Text="0"
-                                   Foreground="{DynamicResource TextSecondary}"
-                                   FontSize="10"
-                                   FontFamily="Consolas"
-                                   VerticalAlignment="Center"
-                                   Margin="0,0,10,0"/>
-
-                        <TextBlock Text="Lost"
-                                   Foreground="{DynamicResource TextMuted}"
-                                   FontSize="10"
-                                   VerticalAlignment="Center"
-                                   Margin="0,0,4,0"/>
-
-                        <TextBlock x:Name="LostPacketsText"
-                                   Text="0"
-                                   Foreground="{DynamicResource TextSecondary}"
-                                   FontSize="10"
-                                   FontFamily="Consolas"
-                                   VerticalAlignment="Center"
-                                   Margin="0,0,10,0"/>
-
-                        <TextBlock Text="OOO"
-                                   Foreground="{DynamicResource TextMuted}"
-                                   FontSize="10"
-                                   VerticalAlignment="Center"
-                                   Margin="0,0,4,0"/>
-
-                        <TextBlock x:Name="OutOfOrderPacketsText"
-                                   Text="0"
-                                   Foreground="{DynamicResource TextSecondary}"
-                                   FontSize="10"
-                                   FontFamily="Consolas"
-                                   VerticalAlignment="Center"
-                                   Margin="0,0,10,0"/>
-
-                        <!-- 保留但不在标题栏显示的计数控件 -->
-                        <TextBlock x:Name="ValidPacketsText"
-                                   Text="0"
-                                   Visibility="Collapsed"/>
-
-                    </StackPanel>
-
-                    <Button x:Name="CurvesMaximizeButton"
-                            Grid.Column="5"
-                            Content="{x:Null}"
-                            Style="{StaticResource HeaderButtonStyle}"
-                            Width="34"
-                            MinWidth="34"
-                            Padding="0"
-                            FontSize="14"
-                            VerticalAlignment="Center"
-                            HorizontalAlignment="Center"
-                            Panel.ZIndex="10"
-                            Click="CurvesMaximizeButton_Click"
-                            ToolTip="Expand this panel to fill the workspace"/>
-
-                </Grid>
-
-                <!--  离线播放栏（有可播数据时显示）  -->
-                <Grid x:Name="PlaybackBar"
-                      Grid.Row="1"
-                      Margin="0,0,0,8"
-                      Visibility="Collapsed">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel Orientation="Horizontal"
-                                VerticalAlignment="Center">
-                        <Button x:Name="PlaybackPlayButton"
-                                Style="{StaticResource PlaybackIconButtonStyle}"
-                                Margin="0,0,6,0"
-                                Click="PlaybackPlayButton_Click"
-                                ToolTip="Play recorded data in real time"
-                                AutomationProperties.Name="Play">
-                            <Grid Width="12" Height="12">
-                                <Path x:Name="PlaybackPlayIcon"
-                                      Data="M 2,1 L 11,6 L 2,11 Z"
+                        <StackPanel Orientation="Horizontal"
+                                    VerticalAlignment="Center">
+                            <Button x:Name="PlaybackPlayButton"
+                                    Style="{StaticResource PlaybackIconButtonStyle}"
+                                    Margin="0,0,6,0"
+                                    Click="PlaybackPlayButton_Click"
+                                    ToolTip="Play recorded data in real time"
+                                    AutomationProperties.Name="Play">
+                                <Grid Width="12" Height="12">
+                                    <Path x:Name="PlaybackPlayIcon"
+                                          Data="M 2,1 L 11,6 L 2,11 Z"
+                                          Fill="{DynamicResource AccentBrush}"
+                                          Stretch="Uniform"/>
+                                    <Path x:Name="PlaybackPauseIcon"
+                                          Data="M 1,1 H 4.4 V 11 H 1 Z M 7.6,1 H 11 V 11 H 7.6 Z"
+                                          Fill="{DynamicResource AccentBrush}"
+                                          Stretch="Uniform"
+                                          Visibility="Collapsed"/>
+                                </Grid>
+                            </Button>
+                            <Button x:Name="PlaybackStopButton"
+                                    Style="{StaticResource PlaybackIconButtonStyle}"
+                                    Click="PlaybackStopButton_Click"
+                                    ToolTip="Stop and return to the start"
+                                    AutomationProperties.Name="Stop">
+                                <Path Width="10" Height="10"
+                                      Data="M 0,0 H 10 V 10 H 0 Z"
                                       Fill="{DynamicResource AccentBrush}"
                                       Stretch="Uniform"/>
-                                <Path x:Name="PlaybackPauseIcon"
-                                      Data="M 1,1 H 4.4 V 11 H 1 Z M 7.6,1 H 11 V 11 H 7.6 Z"
-                                      Fill="{DynamicResource AccentBrush}"
-                                      Stretch="Uniform"
-                                      Visibility="Collapsed"/>
-                            </Grid>
-                        </Button>
-                        <Button x:Name="PlaybackStopButton"
-                                Style="{StaticResource PlaybackIconButtonStyle}"
-                                Click="PlaybackStopButton_Click"
-                                ToolTip="Stop and return to the start"
-                                AutomationProperties.Name="Stop">
-                            <Path Width="10" Height="10"
-                                  Data="M 0,0 H 10 V 10 H 0 Z"
-                                  Fill="{DynamicResource AccentBrush}"
-                                  Stretch="Uniform"/>
-                        </Button>
-                    </StackPanel>
+                            </Button>
+                        </StackPanel>
 
-                    <StackPanel Grid.Column="1"
-                                Orientation="Horizontal"
+                        <StackPanel Grid.Column="1"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Margin="10,0,10,0">
+                            <TextBlock x:Name="PlaybackSpeedLabelText" Visibility="Collapsed"
+                                       Text="Speed"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       FontSize="12"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,6,0"/>
+                            <ComboBox x:Name="PlaybackSpeedCombo" ToolTip="{Binding Text, ElementName=PlaybackSpeedLabelText}"
+                                      Width="72"
+                                      Style="{StaticResource DarkComboBoxStyle}"
+                                      SelectionChanged="PlaybackSpeedCombo_Changed"/>
+                        </StackPanel>
+
+                        <Slider x:Name="PlaybackSlider"
+                                Grid.Column="2"
+                                Style="{StaticResource PlaybackSliderStyle}"
+                                Minimum="0"
+                                Maximum="1"
+                                SmallChange="0.001"
+                                LargeChange="0.05"
+                                IsMoveToPointEnabled="False"
                                 VerticalAlignment="Center"
-                                Margin="10,0,10,0">
-                        <TextBlock x:Name="PlaybackSpeedLabelText"
-                                   Text="Speed"
-                                   Foreground="{DynamicResource TextSecondary}"
-                                   FontSize="11"
+                                LostMouseCapture="PlaybackSlider_LostMouseCapture"
+                                ValueChanged="PlaybackSlider_ValueChanged"/>
+
+                        <TextBlock x:Name="PlaybackTimeText" FontWeight="SemiBold"
+                                   Grid.Column="3"
+                                   Text="0:00.0 / 0:00.0"
+                                   FontFamily="Consolas"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource AccentBrush}"
                                    VerticalAlignment="Center"
-                                   Margin="0,0,6,0"/>
-                        <ComboBox x:Name="PlaybackSpeedCombo"
-                                  Width="72"
-                                  Style="{StaticResource DarkComboBoxStyle}"
-                                  SelectionChanged="PlaybackSpeedCombo_Changed"/>
-                    </StackPanel>
+                                   Margin="12,0,0,0"
+                                   MinWidth="110"
+                                   TextAlignment="Right"/>
+                    </Grid>
 
-                    <Slider x:Name="PlaybackSlider"
-                            Grid.Column="2"
-                            Style="{StaticResource PlaybackSliderStyle}"
-                            Minimum="0"
-                            Maximum="1"
-                            SmallChange="0.001"
-                            LargeChange="0.05"
-                            IsMoveToPointEnabled="False"
-                            VerticalAlignment="Center"
-                            LostMouseCapture="PlaybackSlider_LostMouseCapture"
-                            ValueChanged="PlaybackSlider_ValueChanged"/>
+                    <!--  曲线容器（独立滚动）  -->
 
-                    <TextBlock x:Name="PlaybackTimeText"
-                               Grid.Column="3"
-                               Text="0:00.0 / 0:00.0"
-                               FontFamily="Consolas"
-                               FontSize="11"
-                               Foreground="{DynamicResource AccentBrush}"
-                               VerticalAlignment="Center"
-                               Margin="12,0,0,0"
-                               MinWidth="110"
-                               TextAlignment="Right"/>
+                    <Border Grid.Row="2" ClipToBounds="True">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="24"/>
+                            </Grid.RowDefinitions>
+                            <!-- Only the rows scroll. The axis remains attached to the pane. -->
+                            <ScrollViewer x:Name="PlotScrollViewer" VerticalContentAlignment="Stretch"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled"
+                                          Focusable="False"
+                                          PanningMode="VerticalOnly">
+                                <Grid x:Name="PlotContainer" Margin="0"/>
+                            </ScrollViewer>
+                            <controls:SharedCurveAxis x:Name="SharedXAxis" Grid.Row="1" ClipToBounds="True"
+                                                      IsHitTestVisible="False" />
+                        </Grid>
+                    </Border>
+
                 </Grid>
 
-                <!--  曲线容器（独立滚动）  -->
+            </Border>
+        </controls:DockWorkspace>
+        <Border x:Name="ReplayPage" Grid.Row="1"
+                Background="{DynamicResource PanelBackground}"
+                BorderBrush="{DynamicResource BorderBrushSoft}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Visibility="Collapsed"
+                Margin="0,0,0,4">
 
-                <Border Grid.Row="2"
-                        Background="{DynamicResource CardBackground}"
-                        BorderBrush="{DynamicResource BorderBrushSoft}"
-                        BorderThickness="1"
-                        CornerRadius="4"
-                        ClipToBounds="True">
+            <StackPanel Margin="24,20,24,20">
 
-                    <!-- Plots stack with pixel heights and overflow; wheel/scrollbar to scroll -->
-                    <ScrollViewer x:Name="PlotScrollViewer"
-                                  VerticalScrollBarVisibility="Auto"
-                                  HorizontalScrollBarVisibility="Disabled"
-                                  Focusable="False"
-                                  PanningMode="VerticalOnly">
-                        <Grid x:Name="PlotContainer" Margin="6"/>
-                    </ScrollViewer>
+                <TextBlock x:Name="ReplayTitleText"
+                           Text="▷  Replay"
+                           FontSize="15"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimary}"/>
 
-                </Border>
+                <TextBlock x:Name="ReplayHintText"
+                           Text="Load a recorded VBO file and analyse it offline."
+                           FontSize="12"
+                           Foreground="{DynamicResource TextSecondary}"
+                           Margin="0,6,0,18"/>
 
-            </Grid>
+                <StackPanel Orientation="Horizontal">
+
+                    <Button x:Name="ReplayPageOpenVboButton"
+                            Content="📂  Open VBO…"
+                            Style="{StaticResource ToolButtonStyle}"
+                            Height="30"
+                            Padding="14,0"
+                            Click="OpenVboButton_Click"/>
+
+                    <TextBlock x:Name="ReplayFileText"
+                               VerticalAlignment="Center"
+                               Margin="16,0,0,0"
+                               FontSize="12"
+                               Foreground="{DynamicResource TextSecondary}"
+                               Text="No file loaded"/>
+
+                </StackPanel>
+
+                <TextBlock x:Name="ReplayInfoText"
+                           Margin="0,16,0,0"
+                           FontSize="12"
+                           Foreground="{DynamicResource TextSecondary}"
+                           Text=""/>
+
+            </StackPanel>
 
         </Border>
-
     </Grid>
-
 </Window>

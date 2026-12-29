@@ -44,6 +44,9 @@ public sealed class SessionMemorySnapshot
     /// <summary>Per-file curve/track colors keyed by absolute path.</summary>
     public Dictionary<string, string> FileColors { get; set; } = new();
 
+    /// <summary>Explicit color selections also apply in single-file view. Older sessions only recorded the palette.</summary>
+    public List<string> SingleFileColorOverrides { get; set; } = new();
+
     /// <summary>Per-file drawing visibility keyed by absolute path. Missing entries are visible.</summary>
     public Dictionary<string, bool> FileVisibility { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -176,6 +179,7 @@ public static class SessionMemoryStore
             snap.MathsChannels ??= new List<SessionMathsDto>();
             snap.Gates ??= new List<SessionGateDto>();
             snap.VboFiles ??= new List<string>();
+            snap.SingleFileColorOverrides ??= new List<string>();
             snap.FileColors = new Dictionary<string, string>(
                 snap.FileColors ?? new Dictionary<string, string>(),
                 StringComparer.OrdinalIgnoreCase);

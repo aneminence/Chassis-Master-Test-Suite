@@ -1,0 +1,271 @@
+<ResourceDictionary xmlns:local="clr-namespace:Chassis_Master_Test_Suite.Localization"
+                    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:controls="clr-namespace:Chassis_Master_Test_Suite.Controls"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <local:ChannelCaption x:Key="ChannelCaption"/>
+    <DataTemplate x:Key="WorkspaceChannel">
+        <DockPanel x:Name="ChannelRow" MinWidth="198">
+            <TextBlock x:Name="Unit" DockPanel.Dock="Right" Margin="16,0,0,0" Foreground="{DynamicResource TextSecondary}">
+                <TextBlock.Text>
+                    <MultiBinding Converter="{StaticResource ChannelCaption}" ConverterParameter="Unit">
+                        <Binding/>
+                        <Binding Path="Language" RelativeSource="{RelativeSource Self}"/>
+                    </MultiBinding>
+                </TextBlock.Text>
+            </TextBlock>
+            <TextBlock TextTrimming="CharacterEllipsis">
+                <TextBlock.Text>
+                    <MultiBinding Converter="{StaticResource ChannelCaption}">
+                        <Binding/>
+                        <Binding Path="Language" RelativeSource="{RelativeSource Self}"/>
+                    </MultiBinding>
+                </TextBlock.Text>
+            </TextBlock>
+        </DockPanel>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ComboBoxItem}}" Value="{x:Null}">
+                <Setter TargetName="ChannelRow" Property="MinWidth" Value="0"/>
+                <Setter TargetName="Unit" Property="Visibility" Value="Collapsed"/>
+            </DataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
+    <Style x:Key="CaptionButton" TargetType="Button">
+        <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+        <Setter Property="Width" Value="46"/>
+        <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+        <Setter Property="FontSize" Value="10"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="AutomationProperties.Name" Value="{Binding ToolTip, RelativeSource={RelativeSource Self}}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border Background="{TemplateBinding Background}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter Property="Opacity" Value="0.75"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource ToolButtonHoverBackground}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="CaptionCloseButton" TargetType="Button" BasedOn="{StaticResource CaptionButton}">
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="#C42B1C"/>
+                <Setter Property="Foreground" Value="White"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="DockSplitter" TargetType="Thumb">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Thumb">
+                    <Grid Background="Transparent">
+                        <Border x:Name="Grip" Background="{DynamicResource TextSecondary}" Opacity=".5"
+                                Width="3" Height="34" CornerRadius="2"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Cursor" Value="SizeNS">
+                            <Setter TargetName="Grip" Property="Width" Value="34"/>
+                            <Setter TargetName="Grip" Property="Height" Value="3"/>
+                        </Trigger>
+                        <Trigger Property="Tag" Value="PlotHeight">
+                            <Setter TargetName="Grip" Property="Opacity" Value="0"/>
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="Grip" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="Grip" Property="Opacity" Value="1"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Grip" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="Grip" Property="Opacity" Value="1"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Grip" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="Grip" Property="Opacity" Value="1"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="WorkspaceCommands" TargetType="ToolBar">
+        <Setter Property="KeyboardNavigation.TabNavigation" Value="Continue"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToolBar">
+                    <DockPanel Background="Transparent">
+                        <ToggleButton x:Name="More" DockPanel.Dock="Right" FontSize="18" Width="30" Height="30"
+                                      Foreground="{DynamicResource TextBright}" Content="⋯"
+                                      FontFamily="Segoe UI"
+                                      AutomationProperties.Name="More" IsChecked="{Binding IsOverflowOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="Surface" Background="Transparent" CornerRadius="5">
+                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource ToolButtonHoverBackground}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <!-- ToolBar owns mouse capture and dismissal while the overflow is open. -->
+                        <Popup x:Name="OverflowPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=More}"
+                               IsOpen="{Binding IsOverflowOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                               Focusable="False" AllowsTransparency="True">
+                            <controls:AcrylicBorder CornerRadius="8" Padding="9" BorderThickness="1" BorderBrush="{DynamicResource PopupBorder}"
+                                    Background="{DynamicResource WorkspaceFlyout}" TextElement.Foreground="{DynamicResource TextPrimary}">
+                                <ScrollViewer MaxHeight="360" MaxWidth="480" VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Auto">
+                                    <ToolBarOverflowPanel x:Name="PART_ToolBarOverflowPanel" WrapWidth="250"
+                                                          KeyboardNavigation.TabNavigation="Cycle"/>
+                                </ScrollViewer>
+                            </controls:AcrylicBorder>
+                        </Popup>
+                        <ToolBarPanel x:Name="PART_ToolBarPanel" IsItemsHost="True" Orientation="Horizontal"
+                                      VerticalAlignment="Center" ClipToBounds="True"/>
+                    </DockPanel>
+                    <ControlTemplate.Triggers>
+                        <!-- Reserve space on first measure to keep the overflow button inside a narrow dock. -->
+                        <Trigger Property="HasOverflowItems" Value="False">
+                            <Setter TargetName="More" Property="Visibility" Value="Hidden"/>
+                        </Trigger>
+                        <Trigger Property="Tag" Value="ExplicitOverflow">
+                            <Setter TargetName="More" Property="AutomationProperties.Name"
+                                    Value="{Binding Path=(AutomationProperties.Name), RelativeSource={RelativeSource TemplatedParent}}"/>
+                            <Setter TargetName="More" Property="ToolTip"
+                                    Value="{Binding Path=(AutomationProperties.Name), RelativeSource={RelativeSource TemplatedParent}}"/>
+                        </Trigger>
+                        <!-- Explicit Always/Never groups need no space reserved for automatic overflow. -->
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="Tag" Value="ExplicitOverflow"/>
+                                <Condition Property="HasOverflowItems" Value="False"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="More" Property="Visibility" Value="Collapsed"/>
+                        </MultiTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="WorkspaceCommand" TargetType="Button">
+        <Setter Property="Foreground" Value="{DynamicResource TextBright}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="Padding" Value="8,0"/>
+        <Setter Property="Height" Value="30"/>
+        <Setter Property="Margin" Value="1,1"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <TextBlock x:Name="Glyph" Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" FontSize="15" Margin="0,0,7,0"
+                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" VerticalAlignment="Center"/>
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Tag" Value="{x:Null}">
+                            <Setter TargetName="Glyph" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource TextPrimary}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value=".75"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Face" Property="Opacity" Value=".66"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="HeaderDivider" TargetType="Border">
+        <Setter Property="Width" Value="1"/>
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="Margin" Value="10,0"/>
+        <Setter Property="Background" Value="{DynamicResource ToolButtonBorder}"/>
+    </Style>
+    <Style x:Key="SegmentGroup" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource SurfaceDeep}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushSoft}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="2"/>
+        <Setter Property="CornerRadius" Value="6"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style x:Key="SegmentButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextBright}"/>
+        <Setter Property="MinWidth" Value="68"/>
+        <Setter Property="Height" Value="26"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Tab" Background="{TemplateBinding Background}" CornerRadius="4">
+                        <Grid>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Border x:Name="Selected" VerticalAlignment="Bottom" CornerRadius="1" Height="2"
+                                    Background="{DynamicResource AccentBrush}" Width="20" Visibility="Collapsed"/>
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="FontWeight" Value="SemiBold">
+                            <Setter TargetName="Selected" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Tab" Property="Background" Value="{DynamicResource MenuItemHoverBackground}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Tab" Property="Opacity" Value=".8"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="WorkspaceMapMode" TargetType="Button" BasedOn="{StaticResource SegmentButton}">
+        <Setter Property="MinWidth" Value="42"/>
+        <Style.Triggers>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Background" Value="{DynamicResource MenuItemSelectedBackground}"/>
+                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="OutlinedCommand" TargetType="Button" BasedOn="{StaticResource WorkspaceCommand}">
+        <Setter Property="BorderBrush" Value="{DynamicResource ToolButtonBorder}"/>
+        <Setter Property="Background" Value="{DynamicResource ToolButtonBackground}"/>
+    </Style>
+    <Style x:Key="WorkspacePrimary" TargetType="Button" BasedOn="{StaticResource WorkspaceCommand}">
+        <Setter Property="Background" Value="{DynamicResource WorkspaceGold}"/>
+        <Setter Property="Foreground" Value="#14181E"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+</ResourceDictionary>

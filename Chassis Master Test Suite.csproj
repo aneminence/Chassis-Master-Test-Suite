@@ -4,7 +4,7 @@
     <OutputType>WinExe</OutputType>
     <!-- Composition WebView requires the Windows SDK projections at runtime. -->
     <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
-    <Version>0.3.7</Version>
+    <Version>0.4.0</Version>
     <RootNamespace>Chassis_Master_Test_Suite</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -23,6 +23,7 @@
   <!-- 同一份图标作为 WPF 资源，供窗口标题栏使用 -->
   <ItemGroup>
     <Resource Include="Assets\icon.ico" />
+    <Resource Include="Assets\Materials\*.jpg" />
     <Resource Include="Assets\Splash\cmts-splash.png" />
     <Content Include="Assets\TrackMap3D\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

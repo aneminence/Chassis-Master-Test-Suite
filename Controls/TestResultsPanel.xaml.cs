@@ -115,7 +115,26 @@ public partial class TestResultsPanel : UserControl
     public TestResultsPanel()
     {
         InitializeComponent();
+        SizeChanged += (_, e) =>
+        {
+            // Leave a header and at least one row accessible after docking into a short strip.
+            ConditionsRowDef.MaxHeight = Math.Max(32, e.NewSize.Height - 209);
+            if (e.NewSize.Width < 480 && SummaryRow.Children.Contains(ConditionTools))
+            {
+                SummaryRow.Children.Remove(ConditionTools);
+                ToolBar.SetOverflowMode(ConditionTools, OverflowMode.Always);
+                ResultCommands.Items.Add(ConditionTools);
+            }
+            else if (e.NewSize.Width >= 480 && ResultCommands.Items.Contains(ConditionTools))
+            {
+                ResultCommands.Items.Remove(ConditionTools);
+                SummaryRow.Children.Add(ConditionTools);
+            }
+            UpdateResultsSummary();
+        };
         ResultsGrid.ItemsSource = _rows;
+        StartThresholdBox.TextChanged += (_, _) => UpdateResultsSummary();
+        EndThresholdBox.TextChanged += (_, _) => UpdateResultsSummary();
         ResultsGrid.SelectionChanged += ResultsGrid_SelectionChanged;
         PopulateChannelCombo();
         RefreshPassRowChannelOptions();
@@ -181,6 +200,7 @@ public partial class TestResultsPanel : UserControl
 
     private void ApplyLocalizedChrome()
     {
+        foreach (var row in _rows) row.RefreshVerdict();
         if (TitleText is not null)
             TitleText.Text = Loc.T("Results.Title");
         if (ToggleConditionsButton is not null)
@@ -251,7 +271,7 @@ public partial class TestResultsPanel : UserControl
         if (StatusText is not null)
             StatusText.Text = Loc.T("Results.StatusHint");
         if (FooterHintText is not null)
-            FooterHintText.Text = Loc.T("Results.FooterHint");
+            FooterHintText.Text = Loc.Language == Loc.ZhCn ? "勾选试次进行对比" : "Check runs to compare";
         if (ConditionsSplitter is not null)
             ConditionsSplitter.ToolTip = Loc.T("Results.SplitterTip");
         if (SelectAllCheckBox is not null)
@@ -274,6 +294,7 @@ public partial class TestResultsPanel : UserControl
             ColPass.Header = Loc.T("Results.Col.Pass");
         if (ColPassValues is not null)
             ColPassValues.Header = Loc.T("Results.Col.PassValues");
+        UpdateResultsSummary();
     }
 
     private void PopulateChannelCombo()
@@ -488,13 +509,20 @@ public partial class TestResultsPanel : UserControl
 
         RememberComputedRuns(flat, sources);
         BindResults(flat, annotated, definition, selectFirst: true);
+        if (flat.Count > 0 && !_conditionsCollapsed && definition.Type is TestType.Accel or TestType.Decel)
+            ToggleConditionsButton_Click(ToggleConditionsButton, new RoutedEventArgs());
         _reviewSources = _lastTimingGates.Any(g => !g.HeadingDeg.HasValue)
             ? sources.Where(source => source.Samples.Count >= 2).Select(source => SampleSource.ReviewLabel(source.Label, source.Id)).ToArray() : [];
 
-        StatusText.Text = flat.Count == 0
+        StatusText.Text = Loc.Language == Loc.ZhCn
+            ? flat.Count == 0
+                ? $"已扫描 {scannedFiles} 个文件、{scannedPoints:N0} 个采样点，未找到试次，请检查阈值。"
+                : $"{scannedFiles} 个文件  ·  {flat.Count} 次试验  ·  {scannedPoints:N0} 个采样点"
+            : flat.Count == 0
             ? $"Scanned {scannedFiles} file(s) / {scannedPoints} pts — no runs. Check thresholds."
             : $"Found {flat.Count} run(s) across {scannedFiles} file(s) ({scannedPoints} pts). Check rows to compare.";
         StatusText.Foreground = ThemeBrushes.TextSecondary();
+        UpdateResultsSummary();
         ShowGateFailure(definition, flat);
     }
 
@@ -640,6 +668,7 @@ public partial class TestResultsPanel : UserControl
         }
         ApplyFastestHighlights();
         RebuildSectorColumns();
+        UpdateResultsSummary();
 
         ExportCsvButton.IsEnabled = flat.Count > 0 || _lastTimingGates.Any(g => !g.HeadingDeg.HasValue);
 
@@ -695,6 +724,7 @@ public partial class TestResultsPanel : UserControl
 
         ApplyFastestHighlights();
         RebuildSectorColumns();
+        UpdateResultsSummary();
         ExportCsvButton.IsEnabled = flat.Count > 0;
 
         ResultsAnnotated?.Invoke(annotated);
@@ -1084,9 +1114,8 @@ public partial class TestResultsPanel : UserControl
             if (ConditionsSplitter is not null)
                 ConditionsSplitter.Visibility = Visibility.Visible;
             _conditionsCollapsed = false;
-            if (ToggleConditionsButton is not null)
-                ToggleConditionsButton.Content = Loc.T("Results.HideConditions");
         }
+        UpdateResultsSummary();
     }
 
     /// <summary>
@@ -1145,8 +1174,51 @@ public partial class TestResultsPanel : UserControl
             SelectAllCheckBox.IsChecked = null;
     }
 
+    private bool _showTimeColumns;
+
+    private void ToggleTimeColumns_Click(object sender, RoutedEventArgs e)
+    {
+        _showTimeColumns = !_showTimeColumns;
+        UpdateResultsSummary();
+    }
+
+    private void UpdateResultsSummary()
+    {
+        if (ResultsGrid == null || ColStart == null || StartThresholdBox == null || TimeColumnsButton == null) return;
+        var zh = Loc.Language == Loc.ZhCn;
+        var type = GetSelectedTestType();
+        ToggleConditionsButton.Content = zh ? "试验条件" : "Conditions";
+        ToggleConditionsButton.Tag = _conditionsCollapsed ? "\uE76C" : "\uE70D";
+        var text = (TestTypeCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "";
+        if (type is TestType.Accel or TestType.Decel)
+            text += $"    {StartThresholdBox.Text}  →  {EndThresholdBox.Text}  km/h";
+        ConditionsSummary.Text = text;
+        ConditionsSummary.ToolTip = text;
+        var selected = ResultsGrid.SelectedItem as ResultRowVm;
+        bool detail = selected != null && ActualWidth >= 500 && ActualHeight >= (_conditionsCollapsed ? 310 : 420);
+        RunDetail.Visibility = detail ? Visibility.Visible : Visibility.Collapsed;
+        DetailStart.Text = zh ? "开始时间" : "Start time";
+        DetailEnd.Text = zh ? "结束时间" : "End time";
+        DetailSpeed.Text = zh ? "起止速度" : "Start / end speed";
+        TimeColumnsButton.IsEnabled = type != TestType.LapTime && detail;
+        TimeColumnsButton.Content = _showTimeColumns
+            ? zh ? "收起起止时间列" : "Compact time columns"
+            : zh ? "展开起止时间列" : "Show time columns";
+        bool times = type != TestType.LapTime && (_showTimeColumns || !detail);
+        ColStart.Visibility = ColEnd.Visibility = times ? Visibility.Visible : Visibility.Collapsed;
+        ColPassValues.Visibility = type != TestType.LapTime && (_rows.Any(r => r.PassValues.Count > 0) || _passConditions.Count > 0)
+            ? Visibility.Visible : Visibility.Collapsed;
+        ColRun.Header = zh ? "试次" : "Run";
+        if (!_showTimeColumns && detail && type != TestType.LapTime && ColPassValues.Visibility == Visibility.Collapsed)
+            ColSource.MinWidth = Math.Max(112, ActualWidth - 515);
+        else
+            ColSource.MinWidth = 112;
+        FooterHintText.Visibility = ActualWidth >= 535 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void ResultsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        UpdateResultsSummary();
         if (ResultsGrid.SelectedItem is ResultRowVm row)
             SelectedRunChanged?.Invoke(row.RunNumber);
         else if (_rows.Count == 0)
@@ -1671,7 +1743,7 @@ public partial class TestResultsPanel : UserControl
         if (ColEnd is not null) ColEnd.Visibility = lap ? Visibility.Collapsed : Visibility.Visible;
         if (ColDeltaV is not null) ColDeltaV.Visibility = lap ? Visibility.Collapsed : Visibility.Visible;
         if (ColPass is not null) ColPass.Visibility = lap ? Visibility.Collapsed : Visibility.Visible;
-        if (ColPassValues is not null) ColPassValues.Visibility = lap ? Visibility.Collapsed : Visibility.Visible;
+        UpdateResultsSummary();
         if (ColDuration is not null)
             ColDuration.Header = Loc.T(lap ? "Results.Col.LapTime" : "Results.Col.Duration");
         if (lap)
@@ -1808,6 +1880,10 @@ public partial class TestResultsPanel : UserControl
         public required AnnotatedTestRun Annotated { get; init; }
 
         public int RunNumber => Annotated.RunNumber;
+        public string NumberLabel => Loc.Language == Loc.ZhCn ? $"第 {RunNumber} 次" : $"Run {RunNumber}";
+        public string SpeedRange => double.IsFinite(Annotated.Result.StartSpeedKph) &&
+            double.IsFinite(Annotated.Result.EndSpeedKph) && !Annotated.Result.InterruptedAtTimestampMs.HasValue
+            ? $"{Annotated.Result.StartSpeedKph:0.##} → {Annotated.Result.EndSpeedKph:0.##} km/h" : "—";
 
         public string SourceText { get; init; } = "";
 
@@ -1834,6 +1910,12 @@ public partial class TestResultsPanel : UserControl
         public string DistanceText { get; init; } = "";
 
         public string PassText { get; init; } = "";
+        public string LocalizedVerdict => Loc.Language == Loc.ZhCn ? (Annotated.Result.Pass ? "通过" : "未通过") : PassText;
+        public void RefreshVerdict()
+        {
+            OnPropertyChanged(nameof(LocalizedVerdict));
+            OnPropertyChanged(nameof(NumberLabel));
+        }
 
         public string FailReason { get; init; } = "";
 

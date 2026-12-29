@@ -48,6 +48,7 @@
     <Compile Include="..\Core\SessionMemoryStore.cs" Link="Linked\Core\SessionMemoryStore.cs" />
     <Compile Include="..\Core\AppPreferencesStore.cs" Link="Linked\Core\AppPreferencesStore.cs" />
     <Compile Include="..\Core\WorkspaceMaximizeState.cs" Link="Linked\Core\WorkspaceMaximizeState.cs" />
+    <Compile Include="..\Core\DockLayout.cs" Link="Linked\Core\DockLayout.cs" />
     <Compile Include="..\Localization\Loc.cs" Link="Linked\Localization\Loc.cs" />
     <Compile Include="..\Map\MapTileMath.cs" Link="Linked\Map\MapTileMath.cs" />
     <Compile Include="..\Map\MapTileSource.cs" Link="Linked\Map\MapTileSource.cs" />
