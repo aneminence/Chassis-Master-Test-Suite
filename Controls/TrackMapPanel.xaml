@@ -2,12 +2,12 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-             Background="{DynamicResource PanelBackground}">
+             Background="Transparent">
 
-    <Border BorderBrush="{DynamicResource BorderBrushSoft}"
+    <Border Background="{DynamicResource WorkspacePanel}" BorderBrush="{DynamicResource WorkspaceEdge}"
             BorderThickness="1"
-            CornerRadius="6"
-            Padding="14">
+            CornerRadius="8"
+            Padding="6">
 
         <Grid>
 
@@ -17,105 +17,82 @@
             </Grid.RowDefinitions>
 
             <!-- 标题栏 -->
-            <Grid Grid.Row="0"
-                  Margin="0,0,0,10">
-
+            <Grid Grid.Row="0" Margin="-6,-6,-6,6" Height="48" Background="Transparent" Tag="DockHandle">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" MinWidth="0"/>
-                    <ColumnDefinition Width="36"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="40"/>
                 </Grid.ColumnDefinitions>
-
-                <!-- Row 1 content: title + tools; clipped so never paints over maximize -->
-                <Grid Grid.Row="0"
-                      Grid.Column="0"
-                      ClipToBounds="True"
-                      Margin="0,0,8,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*" MinWidth="0"/>
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel Grid.Column="0"
-                                Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                Margin="0,0,16,0">
-                        <TextBlock Text="◘"
-                                   Foreground="{DynamicResource TextSecondary}"
-                                   FontSize="14"
-                                   Margin="0,0,8,0"
-                                   VerticalAlignment="Center"/>
-                        <TextBlock x:Name="TitleText"
-                                   Text="Track Map"
-                                   Foreground="{DynamicResource TextPrimary}"
-                                   FontSize="14"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center"/>
+                <Border Grid.ColumnSpan="3" CornerRadius="7,7,0,0" IsHitTestVisible="False"
+                        Background="{DynamicResource WorkspaceHeader}"/>
+                <StackPanel Orientation="Horizontal" Margin="13,0,12,0" Cursor="Hand" VerticalAlignment="Center" Background="Transparent">
+                    <TextBlock Text="&#xE909;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource WorkspaceGold}" FontSize="17" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                    <TextBlock x:Name="TitleText"
+                               Text="Track Map"
+                               Foreground="{DynamicResource TextPrimary}"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+                <ToolBar Grid.Column="1" HorizontalAlignment="Right" Style="{StaticResource WorkspaceCommands}">
+                    <Border Style="{StaticResource SegmentGroup}" Margin="0,0,12,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="Mode2DButton" IsEnabled="False" Content="2D" Style="{StaticResource WorkspaceMapMode}"
+                                    Click="Mode2DButton_Click" ToolTip="Use the classic 2D track map"/>
+                            <Button x:Name="Mode3DButton" Content="3D" Style="{StaticResource WorkspaceMapMode}"
+                                    Click="Mode3DButton_Click" ToolTip="Use the interactive 3D globe"/>
+                        </StackPanel>
+                    </Border>
+                    <CheckBox Style="{StaticResource DarkCheckBoxStyle}" x:Name="FollowVehicleCheck" Content="Follow vehicle" Margin="0,0,10,0"
+                              Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
+                              Checked="FollowVehicleChanged" Unchecked="FollowVehicleChanged"
+                              ToolTip="3D: follow from the current view; pan, orbit and zoom without unlocking."/>
+                    <CheckBox Style="{StaticResource DarkCheckBoxStyle}" x:Name="ChaseVehicleCheck" Content="Lock rear chase camera" Margin="0,0,10,0"
+                              Visibility="Collapsed" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
+                              Checked="ChaseVehicleChanged" Unchecked="ChaseVehicleChanged"/>
+                    <Button x:Name="FitButton" Tag="&#xE9A6;" Content="Fit" Style="{StaticResource WorkspaceCommand}" Margin="0,0,10,0"
+                            Click="FitButton_Click"/>
+                    <Button x:Name="GateToolsToggle" Tag="&#xE7C1;" Content="Gates" Click="GateToolsToggle_Click"
+                            Style="{StaticResource WorkspaceCommand}" Background="{DynamicResource ToolButtonBackground}"
+                            BorderBrush="{DynamicResource ToolButtonBorder}" Margin="0,0,8,0"/>
+                    <StackPanel x:Name="Map2DToolbar" Orientation="Horizontal" VerticalAlignment="Center">
+                        <CheckBox x:Name="BasemapCheck"
+                                  Content="Basemap"
+                                  Margin="0,0,8,0"
+                                  VerticalAlignment="Center"
+                                  Checked="BasemapCheck_Changed"
+                                  Unchecked="BasemapCheck_Changed"
+                                  ToolTip="Toggle online map tiles under the track"/>
+                        <ComboBox x:Name="BasemapSourceCombo"
+                                  Width="118"
+                                  Height="26"
+                                  Style="{StaticResource DarkComboBoxStyle}"
+                                  SelectionChanged="BasemapSourceCombo_SelectionChanged"
+                                  ToolTip="Basemap source (Ovi-style)"/>
                     </StackPanel>
 
-                    <ScrollViewer Grid.Column="1"
-                                  HorizontalScrollBarVisibility="Auto"
-                                  VerticalScrollBarVisibility="Disabled"
-                                  HorizontalAlignment="Stretch"
-                                  VerticalAlignment="Center"
-                                  Padding="0"
-                                  Margin="0">
-                        <StackPanel Orientation="Horizontal"
-                                    HorizontalAlignment="Right"
-                                    VerticalAlignment="Center">
-                            <CheckBox x:Name="FollowVehicleCheck" Content="Follow vehicle" Margin="0,0,10,0"
-                                      Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
-                                      Checked="FollowVehicleChanged" Unchecked="FollowVehicleChanged"
-                                      ToolTip="3D: follow from the current view; pan, orbit and zoom without unlocking."/>
-                            <CheckBox x:Name="ChaseVehicleCheck" Content="Lock rear chase camera" Margin="0,0,10,0"
-                                      Visibility="Collapsed" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
-                                      Checked="ChaseVehicleChanged" Unchecked="ChaseVehicleChanged"/>
-                            <Button x:Name="Mode2DButton" Content="2D" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,4,0"
-                                    Click="Mode2DButton_Click" ToolTip="Use the classic 2D track map"/>
-                            <Button x:Name="Mode3DButton" Content="3D" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,10,0"
-                                    Click="Mode3DButton_Click" ToolTip="Use the interactive 3D globe"/>
+                    <CheckBox x:Name="ShowGridDistances" ToolBar.OverflowMode="Always"
+                              Checked="GridDistances_Changed" Unchecked="GridDistances_Changed"/>
+                    <StackPanel x:Name="Map3DToolbar" Orientation="Horizontal" VerticalAlignment="Center"
+                                Visibility="Collapsed">
+                        <TextBlock x:Name="Map3DSourceLabel" Text="Source" Foreground="{DynamicResource TextSecondary}"
+                                   FontSize="12" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <ComboBox x:Name="Map3DSourceCombo" Width="145" Height="26" Margin="0,0,8,0"
+                                  Style="{StaticResource DarkComboBoxStyle}"
+                                  SelectionChanged="Map3DSourceCombo_SelectionChanged"/>
+                        <TextBlock x:Name="AltitudeModeLabel" Text="Height" Foreground="{DynamicResource TextSecondary}"
+                                   FontSize="12" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <ComboBox x:Name="AltitudeModeCombo" Width="92" Height="26" Margin="0,0,8,0"
+                                  Style="{StaticResource DarkComboBoxStyle}" SelectionChanged="AltitudeModeCombo_SelectionChanged">
+                            <ComboBoxItem Tag="recorded" Content="Recorded"/>
+                            <ComboBoxItem Tag="ground" Content="Ground" IsSelected="True"/>
+                        </ComboBox>
 
-                            <Button x:Name="FitButton" Content="Fit" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,10,0"
-                                    Click="FitButton_Click"/>
-                            <StackPanel x:Name="Map2DToolbar" Orientation="Horizontal" VerticalAlignment="Center">
-                                <CheckBox x:Name="BasemapCheck"
-                                          Content="Basemap"
-                                          Margin="0,0,8,0"
-                                          VerticalAlignment="Center"
-                                          Checked="BasemapCheck_Changed"
-                                          Unchecked="BasemapCheck_Changed"
-                                          ToolTip="Toggle online map tiles under the track"/>
-                                <ComboBox x:Name="BasemapSourceCombo"
-                                          Width="150"
-                                          Height="26"
-                                          Style="{StaticResource DarkComboBoxStyle}"
-                                          SelectionChanged="BasemapSourceCombo_SelectionChanged"
-                                          ToolTip="Basemap source (Ovi-style)"/>
-                            </StackPanel>
-
-                            <StackPanel x:Name="Map3DToolbar" Orientation="Horizontal" VerticalAlignment="Center"
-                                        Visibility="Collapsed">
-                                <TextBlock x:Name="Map3DSourceLabel" Text="Source" Foreground="{DynamicResource TextSecondary}"
-                                           FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                <ComboBox x:Name="Map3DSourceCombo" Width="145" Height="26" Margin="0,0,8,0"
-                                          Style="{StaticResource DarkComboBoxStyle}"
-                                          SelectionChanged="Map3DSourceCombo_SelectionChanged"/>
-                                <TextBlock x:Name="AltitudeModeLabel" Text="Height" Foreground="{DynamicResource TextSecondary}"
-                                           FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                <ComboBox x:Name="AltitudeModeCombo" Width="92" Height="26" Margin="0,0,8,0"
-                                          Style="{StaticResource DarkComboBoxStyle}" SelectionChanged="AltitudeModeCombo_SelectionChanged">
-                                    <ComboBoxItem Tag="recorded" Content="Recorded"/>
-                                    <ComboBoxItem Tag="ground" Content="Ground" IsSelected="True"/>
-                                </ComboBox>
-
-                            </StackPanel>
-                        </StackPanel>
-                    </ScrollViewer>
-                </Grid>
-
-                <!-- Fixed maximize slot — never overlapped -->
+                    </StackPanel>
+                </ToolBar>
                 <Button x:Name="MaximizeButton"
                         Grid.Row="0"
-                        Grid.Column="1"
+                        Grid.Column="2"
                         Content="{x:Null}"
                         Style="{StaticResource HeaderButtonStyle}"
                         Width="34"
@@ -127,7 +104,6 @@
                         Panel.ZIndex="10"
                         Click="MaximizeButton_Click"
                         ToolTip="Expand this panel to fill the workspace"/>
-
             </Grid>
 
             <Border x:Name="MapSurface" Grid.Row="1"
@@ -141,116 +117,132 @@
 
                     <Grid x:Name="Map2DHost">
 
-                    <!-- 第 0 层：在线地图瓦片（轨迹 / Gate 之下） -->
-                    <Canvas x:Name="TileCanvas"
-                            IsHitTestVisible="False"
-                            ClipToBounds="True"/>
+                        <!-- 第 0 层：在线地图瓦片（轨迹 / Gate 之下） -->
+                        <Canvas x:Name="TileCanvas"
+                                IsHitTestVisible="False"
+                                ClipToBounds="True"/>
 
-                    <!-- 第 1 层：比例尺网格（在轨迹下方）
-                         屏幕层覆盖物：平移时不动，缩放时间距跟着变。
-                         Plot 背景透明，所以网格能透过显示。 -->
-                    <Canvas x:Name="GridOverlay"
-                            IsHitTestVisible="False"
-                            ClipToBounds="True"/>
+                        <!-- 第 1 层：比例尺网格（在轨迹下方）
+                        屏幕层覆盖物：平移时不动，缩放时间距跟着变。
+                        Plot 背景透明，所以网格能透过显示。 -->
+                        <Canvas x:Name="GridOverlay"
+                                IsHitTestVisible="False"
+                                ClipToBounds="True"/>
 
-                    <!-- 第 2 层：轨迹（ScottPlot，背景透明以便网格在下方可见） -->
-                    <Grid x:Name="PlotHost"/>
+                        <!-- 第 2 层：轨迹（ScottPlot，背景透明以便网格在下方可见） -->
+                        <Grid x:Name="PlotHost"/>
+                        <Canvas x:Name="RunBadges" ClipToBounds="True" IsHitTestVisible="False"/>
+                        <Border x:Name="MapZoom" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="12"
+                                Background="{DynamicResource WorkspaceFlyout}" BorderBrush="{DynamicResource WorkspaceEdge}"
+                                BorderThickness="1" CornerRadius="6">
+                            <StackPanel>
+                                <Button x:Name="ZoomIn" Content="+" Style="{StaticResource WorkspaceCommand}" Width="30" FontSize="17" Padding="0" Click="ZoomMap_Click"/>
+                                <Border Height="1" Background="{DynamicResource WorkspaceEdge}" Margin="5,0"/>
+                                <Button x:Name="ZoomOut" Content="−" Style="{StaticResource WorkspaceCommand}" Width="30" FontSize="17" Padding="0" Click="ZoomMap_Click"/>
+                            </StackPanel>
+                        </Border>
 
-                    <!-- 第 3 层：悬停速度提示 -->
-                    <Border x:Name="HoverTip"
-                            Visibility="Collapsed"
-                            IsHitTestVisible="False"
-                            Background="{DynamicResource HudBackground}"
-                            BorderBrush="{DynamicResource AccentBrush}"
-                            BorderThickness="1"
-                            CornerRadius="3"
-                            Padding="7,3"
-                            HorizontalAlignment="Left"
-                            VerticalAlignment="Top">
+                        <!-- 第 3 层：悬停速度提示 -->
+                        <Border x:Name="HoverTip"
+                                Visibility="Collapsed"
+                                IsHitTestVisible="False"
+                                Background="{DynamicResource HudBackground}"
+                                BorderBrush="{DynamicResource AccentBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                Padding="7,3"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Top">
 
-                        <TextBlock x:Name="HoverTipText"
-                                   Foreground="{DynamicResource TextPrimary}"
-                                   FontSize="11"
-                                   FontFamily="Consolas"/>
-                    </Border>
-
-                    <!-- 无数据提示 -->
-                    <StackPanel x:Name="EmptyHint"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                IsHitTestVisible="False">
-
-                        <TextBlock Text="Track Map"
-                                   Foreground="{DynamicResource MapPlaceholderForeground}"
-                                   FontSize="18"
-                                   FontWeight="SemiBold"
-                                   HorizontalAlignment="Center"/>
-
-                        <TextBlock Text="Waiting for GPS data"
-                                   Foreground="{DynamicResource MapHintForeground}"
-                                   FontSize="11"
-                                   Margin="0,8,0,0"
-                                   HorizontalAlignment="Center"/>
-
-                    </StackPanel>
-
-                    <!-- 右下角：当前坐标 -->
-                    <StackPanel HorizontalAlignment="Right"
-                                VerticalAlignment="Bottom"
-                                Margin="0,0,14,14"
-                                IsHitTestVisible="False">
-
-                        <StackPanel Orientation="Horizontal"
-                                    HorizontalAlignment="Right">
-
-                            <TextBlock Text="Lat"
-                                       Foreground="{DynamicResource TextMuted}"
-                                       FontSize="10"
-                                       Margin="0,0,6,0"/>
-
-                            <TextBlock x:Name="LatText"
-                                       Text="--"
-                                       Foreground="{DynamicResource TextSecondary}"
-                                       FontSize="10"
+                            <TextBlock x:Name="HoverTipText"
+                                       Foreground="{DynamicResource TextPrimary}"
+                                       FontSize="12"
                                        FontFamily="Consolas"/>
+                        </Border>
+
+                        <!-- 无数据提示 -->
+                        <StackPanel x:Name="EmptyHint"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    IsHitTestVisible="False">
+
+                            <TextBlock Text="Track Map"
+                                       Foreground="{DynamicResource MapPlaceholderForeground}"
+                                       FontSize="18"
+                                       FontWeight="SemiBold"
+                                       HorizontalAlignment="Center"/>
+
+                            <TextBlock Text="Waiting for GPS data"
+                                       Foreground="{DynamicResource MapHintForeground}"
+                                       FontSize="12"
+                                       Margin="0,8,0,0"
+                                       HorizontalAlignment="Center"/>
 
                         </StackPanel>
 
-                        <StackPanel Orientation="Horizontal"
-                                    HorizontalAlignment="Right"
-                                    Margin="0,3,0,0">
+                        <StackPanel x:Name="MapScale" VerticalAlignment="Bottom" HorizontalAlignment="Left"
+                                    Margin="14,0,0,12" Visibility="Collapsed" IsHitTestVisible="False">
+                            <TextBlock x:Name="MapScaleLabel" Foreground="{DynamicResource TextSecondary}" FontSize="12"
+                                       HorizontalAlignment="Center"/>
+                            <Border x:Name="MapScaleRule" BorderBrush="{DynamicResource TextSecondary}" Height="6" BorderThickness="1,0,1,1"/>
+                        </StackPanel>
+                        <!-- 右下角：当前坐标 -->
+                        <StackPanel x:Name="MapCoordinates" HorizontalAlignment="Right"
+                                    VerticalAlignment="Bottom"
+                                    Margin="0,0,14,14"
+                                    IsHitTestVisible="False">
 
-                            <TextBlock Text="Lon"
-                                       Foreground="{DynamicResource TextMuted}"
-                                       FontSize="10"
-                                       Margin="0,0,6,0"/>
+                            <StackPanel Orientation="Horizontal"
+                                        HorizontalAlignment="Right">
 
-                            <TextBlock x:Name="LonText"
-                                       Text="--"
-                                       Foreground="{DynamicResource TextSecondary}"
-                                       FontSize="10"
-                                       FontFamily="Consolas"/>
+                                <TextBlock Text="Lat"
+                                           Foreground="{DynamicResource TextMuted}"
+                                           FontSize="12"
+                                           Margin="0,0,6,0"/>
+
+                                <TextBlock x:Name="LatText"
+                                           Text="--"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           FontSize="12"
+                                           FontFamily="Consolas"/>
+
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal"
+                                        HorizontalAlignment="Right"
+                                        Margin="12,0,0,0">
+
+                                <TextBlock Text="Lon"
+                                           Foreground="{DynamicResource TextMuted}"
+                                           FontSize="12"
+                                           Margin="0,0,6,0"/>
+
+                                <TextBlock x:Name="LonText"
+                                           Text="--"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           FontSize="12"
+                                           FontFamily="Consolas"/>
+
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal"
+                                        HorizontalAlignment="Right"
+                                        Margin="12,0,0,0">
+
+                                <TextBlock Text="Alt"
+                                           Foreground="{DynamicResource TextMuted}"
+                                           FontSize="12"
+                                           Margin="0,0,6,0"/>
+
+                                <TextBlock x:Name="AltText"
+                                           Text="--"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           FontSize="12"
+                                           FontFamily="Consolas"/>
+
+                            </StackPanel>
 
                         </StackPanel>
-
-                        <StackPanel Orientation="Horizontal"
-                                    HorizontalAlignment="Right"
-                                    Margin="0,3,0,0">
-
-                            <TextBlock Text="Alt"
-                                       Foreground="{DynamicResource TextMuted}"
-                                       FontSize="10"
-                                       Margin="0,0,6,0"/>
-
-                            <TextBlock x:Name="AltText"
-                                       Text="--"
-                                       Foreground="{DynamicResource TextSecondary}"
-                                       FontSize="10"
-                                       FontFamily="Consolas"/>
-
-                        </StackPanel>
-
-                    </StackPanel>
 
                     </Grid>
 
@@ -266,70 +258,70 @@
                     </Grid>
 
                     <!-- Gate color legend overlays both 2D and 3D (above Map3DHost in z-order for 2D;
-                         3D also mirrors legend inside Cesium HTML because WebView2 HWND airspace). -->
+                    3D also mirrors legend inside Cesium HTML because WebView2 HWND airspace). -->
                     <!-- 2D legend; the shared operation toolbar sits outside the map surface. -->
                     <StackPanel Panel.ZIndex="21"
                                 HorizontalAlignment="Left"
                                 VerticalAlignment="Top"
                                 Margin="10,10,0,0"
                                 MaxWidth="720">
-            <!-- Shared floating controls overlay the composition-rendered map. -->
-            <Border x:Name="GateToolbarPanel"
-                    HorizontalAlignment="Left"
-                    Background="{DynamicResource OverlayScrim}"
-                    BorderBrush="{DynamicResource BorderBrushSoft}"
-                    BorderThickness="1"
-                    CornerRadius="4"
-                    Padding="8,6"
-                    Margin="0,0,0,8">
-                <StackPanel>
-                    <ScrollViewer HorizontalScrollBarVisibility="Auto"
-                                  VerticalScrollBarVisibility="Disabled"
-                                  Focusable="False">
-                        <StackPanel x:Name="GateToolbar"
-                                    Orientation="Horizontal"
-                                    VerticalAlignment="Center">
-                            <Button x:Name="AddGateButton" Content="Add Gate" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,6,0"
-                                    Click="AddGateButton_Click" ToolTip="Click track to place a new named gate"/>
-                            <ComboBox x:Name="GateCombo" Width="100" Height="26" Margin="0,0,6,0"
-                                      Style="{StaticResource DarkComboBoxStyle}"
-                                      SelectionChanged="GateCombo_SelectionChanged"
-                                      ToolTip="Select gate"/>
-                            <TextBlock x:Name="GateWidthLabel" Text="W" Foreground="{DynamicResource TextSecondary}" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                            <TextBox x:Name="GateWidthBox" Width="44" Height="26" Margin="0,0,2,0"
-                                     Text="20" Style="{StaticResource DarkTextBoxStyle}"
-                                     VerticalContentAlignment="Center"
-                                     ToolTip="Gate width (meters)"
-                                     LostFocus="GateWidthBox_LostFocus" KeyDown="GateWidthBox_KeyDown"/>
-                            <TextBlock Text="m" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <Button x:Name="GateHeadingButton" Content="Heading" Style="{StaticResource HeaderButtonStyle}"
-                                    Margin="0,0,6,0" Click="GateHeadingButton_Click"/>
-                            <Button x:Name="RenameGateButton" Content="Rename" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,6,0"
-                                    Click="RenameGateButton_Click" ToolTip="Rename selected gate"/>
-                            <Button x:Name="DeleteGateButton" Content="Delete" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,6,0"
-                                    Click="DeleteGateButton_Click" ToolTip="Delete selected gate"/>
-                            <Button x:Name="DeleteAllGatesButton" Content="Delete All" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,6,0"
-                                    Click="DeleteAllGatesButton_Click" ToolTip="Remove every gate"/>
-                            <Button x:Name="ImportGatesButton" Content="Import" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,6,0"
-                                    Click="ImportGatesButton_Click" ToolTip="Import gates from VBTS (.vbts)"/>
-                            <Button x:Name="ExportGatesButton"
-                                    Content="Export"
-                                    Style="{StaticResource HeaderButtonStyle}"
-                                    Padding="6,2,0,2"
-                                    Click="ExportGatesButton_Click"
-                                    ToolTip="Export gates (.spl)"/>
-                        </StackPanel>
-                    </ScrollViewer>
-                    <TextBlock x:Name="GateStatusText" Visibility="Collapsed" Margin="0,5,0,0"
-                               Foreground="{DynamicResource TextSecondary}" FontSize="11" TextWrapping="Wrap"/>
-                </StackPanel>
-            </Border>
+                        <!-- Shared floating controls overlay the composition-rendered map. -->
+                        <Border x:Name="GateToolbarPanel" Visibility="Collapsed"
+                                HorizontalAlignment="Left"
+                                Background="{DynamicResource WorkspaceFlyout}"
+                                BorderBrush="{DynamicResource BorderBrushSoft}"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="8,6"
+                                Margin="0,0,0,8">
+                            <StackPanel>
+                                <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                              VerticalScrollBarVisibility="Disabled"
+                                              Focusable="False">
+                                    <StackPanel x:Name="GateToolbar"
+                                                Orientation="Horizontal"
+                                                VerticalAlignment="Center">
+                                        <Button x:Name="AddGateButton" Content="Add Gate" Tag="&#xE710;" Style="{StaticResource WorkspaceCommand}" Margin="0,0,6,0"
+                                                Click="AddGateButton_Click" ToolTip="Click track to place a new named gate"/>
+                                        <ComboBox x:Name="GateCombo" Width="100" Height="26" Margin="0,0,6,0"
+                                                  Style="{StaticResource DarkComboBoxStyle}"
+                                                  SelectionChanged="GateCombo_SelectionChanged"
+                                                  ToolTip="Select gate"/>
+                                        <TextBlock x:Name="GateWidthLabel" Text="W" Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                        <TextBox x:Name="GateWidthBox" Width="44" Height="26" Margin="0,0,2,0"
+                                                 Text="20" Style="{StaticResource DarkTextBoxStyle}"
+                                                 VerticalContentAlignment="Center"
+                                                 ToolTip="Gate width (meters)"
+                                                 LostFocus="GateWidthBox_LostFocus" KeyDown="GateWidthBox_KeyDown"/>
+                                        <TextBlock Text="m" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <Button x:Name="GateHeadingButton" Content="Heading" Style="{StaticResource HeaderButtonStyle}"
+                                                Margin="0,0,6,0" Click="GateHeadingButton_Click"/>
+                                        <Button x:Name="RenameGateButton" Content="Rename" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,6,0"
+                                                Click="RenameGateButton_Click" ToolTip="Rename selected gate"/>
+                                        <Button x:Name="DeleteGateButton" Content="Delete" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,6,0"
+                                                Click="DeleteGateButton_Click" ToolTip="Delete selected gate"/>
+                                        <Button x:Name="DeleteAllGatesButton" Content="Delete All" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,6,0"
+                                                Click="DeleteAllGatesButton_Click" ToolTip="Remove every gate"/>
+                                        <Button x:Name="ImportGatesButton" Content="Import" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,6,0"
+                                                Click="ImportGatesButton_Click" ToolTip="Import gates from VBTS (.vbts)"/>
+                                        <Button x:Name="ExportGatesButton"
+                                                Content="Export"
+                                                Style="{StaticResource HeaderButtonStyle}"
+                                                Padding="6,2,0,2"
+                                                Click="ExportGatesButton_Click"
+                                                ToolTip="Export gates (.spl)"/>
+                                    </StackPanel>
+                                </ScrollViewer>
+                                <TextBlock x:Name="GateStatusText" Visibility="Collapsed" Margin="0,5,0,0"
+                                           Foreground="{DynamicResource TextSecondary}" FontSize="12" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
 
                         <!-- 2D gate legend; WebView2 mirrors this legend inside its own HTML. -->
                         <Border x:Name="GateLegendPanel"
                                 Visibility="Collapsed"
                                 HorizontalAlignment="Left"
-                                Background="{DynamicResource OverlayScrim}"
+                                Background="{DynamicResource WorkspaceFlyout}"
                                 BorderBrush="{DynamicResource BorderBrushSoft}"
                                 BorderThickness="1"
                                 CornerRadius="4"
@@ -339,7 +331,7 @@
                             <StackPanel>
                                 <TextBlock Text="Gates"
                                            Foreground="{DynamicResource TextSecondary}"
-                                           FontSize="10"
+                                           FontSize="12"
                                            FontWeight="SemiBold"
                                            Margin="0,0,0,4"/>
                                 <ItemsControl x:Name="GateLegendItems"/>

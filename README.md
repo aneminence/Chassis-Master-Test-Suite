@@ -1,12 +1,21 @@
 # Chassis Master Test Suite (CMTS)
 
-面向**汽车底盘与车辆动态性能测试**的实时数据采集、监控与记录软件。
+CMTS 是一款面向汽车底盘与车辆动态性能测试的 Windows 客户端。它支持在线采集、多车监视、VBO 录制和离线回放。在同一窗口里选中一次试验，就能对照成绩、行驶轨迹和各通道的曲线。
 
-目标形态：**VBOX + VBTS 的一体化简化版**。
+**当前源码 0.4.0** · [编译与运行](#编译与运行) · [界面操作](#界面结构) · [最新预览版 v0.3.7](https://github.com/aneminence/Chassis-Master-Test-Suite/releases/tag/v0.3.7)
 
----
+![CMTS 0.4.0 中文版在同一窗口中显示仪表盘、试验结果、轨迹地图和数据曲线](docs/design/windows-0.4.0.png)
+
+*1920 × 1080 客户端实窗。示例使用合成数据，展示一次 40 到 100 km/h 加速试验的回放。*
 
 ## 最近更新
+
+### 0.4.0（2026-12-29）· 可吸附工作区与共享横轴
+
+- **四个面板吸附换位**。拖动面板标题到另一面板中心交换位置，拖到边缘分区。可在「布局」菜单保存、载入或撤销布局。
+- **多图共用一条底部横轴**。滚轮上下浏览图表，右键拖动缩放。拖动光标时刻度保持原位，经过时间标签显示到 0.01 秒，详细读数保留毫秒。
+- **对比时按来源辨色**。同一文件、车辆或试次在不同图表中保持同色，同源多通道用线型区分。
+- **黑金外观与局部玻璃**。标题栏和工具栏共用连续纹理，菜单使用局部模糊。窄窗优先保留录制、停止和计时。详见 [Windows 设计规范](docs/design/Windows-Fluent.md)。
 
 ### [0.3.7 Preview](docs/releases/v0.3.7.md)（2026-12-15）· 计时、里程与回放
 
@@ -104,7 +113,7 @@
 - **Dashboard / Test Results / Track Map / Curves** 各面板标题栏**右上角**可最大化：最大化后填满主工作区；再点恢复四格布局。图标为 **45° 外扩 / 内收双箭头**（Path 绘制）。（`0c3dc74`）
 - **Track Map** 工具栏为**两行**：Follow、2D·3D、Basemap、瓦片图源等控件**靠右对齐**；**Gate 操作**叠在地图视口 **左上角**，位于 **Gates 图例上方**（避免与图例重叠）。（`8a9cbf5`）
 - **Follow**：2D / 3D Track Map 跟随 / 居中当前车辆。（`54c5a13`，2026-11-03）
-- **Curves** 工具栏：左侧 **Reset View → Mark Region → Add Gate**；**Add Plot** 在 **Remove Plot** 左侧；标记/裁剪类编辑按钮靠右；**最大化箭头在最右侧**。
+- **Curves** 工具栏在此版本调整了视图、区间、门线和曲线编辑入口。当前操作见[曲线交互](#7-曲线交互)。
 
 ### Simulator（Helix 3D）（2026-11-02）
 - 仿真窗由粗略 **Viewport3D** 换为 **HelixToolkit.Wpf**（`HelixViewport3D`）三维场景。（`0a33175`）
@@ -186,7 +195,7 @@ Acquisition  →  Parsing  →  DataBus  →  Processing  →  Visualization  �
 
 ## 当前架构
 
-基于 Windows 0.3.6（2026-12-08）。历次版本内容见上方「最近更新」。
+基于 Windows 0.4.0。历次版本内容见[最近更新](#最近更新)。
 
 ```text
 在线采集（DataSourceSession 管理源生命周期）
@@ -214,7 +223,9 @@ Acquisition  →  Parsing  →  DataBus  →  Processing  →  Visualization  �
          共享光标 → 曲线 / Dashboard / Track Map
 
 显示与分析（MainWindow 编排）
-  ScottPlot：抽稀曲线 / Measure / 多文件与试验对比
+  DockWorkspace → 四个吸附面板与布局记忆
+  ScottPlot → 抽稀曲线 / Measure / 多文件与试验对比
+  SharedCurveAxis / CurveCursorLayer → 底部共享横轴与跨图光标
   TrackMapPanel：2D 瓦片与轨迹
       └─ TrackMap3DController → WebView2 → Cesium 静态资源
          航向解析 / 插值显示 / Follow 与 Chase / DEM 重试
@@ -234,25 +245,16 @@ Acquisition  →  Parsing  →  DataBus  →  Processing  →  Visualization  �
 
 ## 界面结构
 
-```text
-┌───────────────────────────────────────────────────────────────────────┐
-│ CMTS  Layout│Appearance│Load│Online│Offline│Clear  [●][■] Elapsed     │  顶部栏
-├──────────────────┬─────────────────────┬──────────────────────────────┤
-│ Dashboard     [⤢]│ Test Results    [⤢] │ Track Map（2D / 3D）     [⤢]│
-│ 可定制表盘       │ Accel/Decel/Custom/ │ 工具两行靠右 · Follow/2D·3D │
-│ Live / Test 绑定 │ Gate · Lap · Maths  │ Gate 操作在地图左上（图例上）│
-├──────────────────┴─────────────────────┴──────────────────────────────┤
-│ Curves [Reset][Mark][Add Gate] … [Add Plot][Remove] …编辑…      [⤢] │
-│ Online 工具：[Simulator] [GSpot…] [UDP] [Stop]      Rx / Lost / OOO   │
-│ Plot：多文件叠加 · 光标/Measure · 对比模式叠图 · Files 芯片（常显）   │
-└───────────────────────────────────────────────────────────────────────┘
-```
+窗口默认最大化。仪表盘、试验结果和轨迹地图在上排，数据曲线铺满下排。四个面板始终吸附在同一个窗口里。
 
-- **顶部栏**：Layout 分区开关、Load、Online/Offline、Clear、录制、已录时长、系统时钟。  
-- **启动**：主窗口默认 Maximized（铺满主屏工作区）。
-- **四面板最大化**：每个面板标题栏右上角 45° 双箭头；最大化填满主工作区，再点恢复四格。  
-- **无**旧版 Dashboard/Data/Analysis/Replay/Settings 导航行。  
-- **Online 工具**：UDP / GSpot / Simulator 在 Online 模式下显示（Settings 正式页尚未做）。
+| 想做什么 | 操作 |
+| --- | --- |
+| 调整面板位置 | 拖动面板标题，按高亮区域放下。中心换位，边缘分区。`Esc` 可取消拖动 |
+| 放大曲线或地图 | 双击面板标题或点击右上角的最大化图标，再操作一次还原。拖动分隔条调整大小 |
+| 保存常用排列 | 打开「布局」，选择「保存布局」。这里也可以载入布局、切换双列、撤销调整或重置 |
+| 找回窄窗收起的工具 | 顶栏保持单行，录制和计时始终可见。右侧的「⋯」收纳语言、主题和时钟。在线来源工具在中间的「⋯」里，各面板也有自己的更多菜单 |
+| 调整背景 | 在深色或玻璃主题下，打开主题下拉菜单，选择黑曜金丝、黑曜石、乌木或无纹理。系统关闭透明效果时使用实色 |
+| 编辑门线 | 在轨迹地图中展开「门线」，可添加、选择、调整宽度和航向、重命名、删除、导入或导出 |
 
 ---
 
@@ -297,10 +299,10 @@ CMTS-Win/
 │   └─ SelectionMeasure / SampleSource / AnnotatedTestRun
 ├─ Controls/    DashboardPanel / TestResultsPanel / TrackMapPanel / TrackMap3DController
 │               WorkspaceMaximizeIcons / MathsChannelsDialog / GaugeBindingPickerDialog / SessionEditDialog
-├─ Assets/      Splash/ · TrackMap3D/（Cesium 与回放/相机/地形逻辑）
+├─ Assets/      Splash/ · Materials/ · TrackMap3D/（Cesium 与回放/相机/地形逻辑）
 ├─ scripts/     trackmap-geometry / playback / terrain.test.cjs
-├─ docs/        xcom-*.md · architecture/ · hardware/ · product/
-├─ tools/       OxTSSmoke（XCOM/NCOM 冒烟）
+├─ docs/        xcom-*.md · architecture/ · design/ · hardware/ · product/
+├─ tools/       OxTSSmoke（XCOM/NCOM 冒烟）· Materials（离线纹理生成）
 ├─ samples/     oxts-xcom/（示例 .xcom）
 ├─ AGENTS.md · .ai-workflows/ · VERSIONING.md
 ├─ ChassisMasterTestSuite.Tests/   xUnit 纯逻辑测试
@@ -317,13 +319,13 @@ CMTS-Win/
 | 项目 | 版本 |
 |---|---|
 | 操作系统 | Windows |
-| .NET | 10.0（`net10.0-windows`） |
+| .NET | 10.0 SDK（`net10.0-windows10.0.17763.0`） |
 | UI | WPF |
 | 绘图 | ScottPlot.WPF 5.x |
 | 3D 仿真 | HelixToolkit.Wpf 3.x |
 | IDE | Visual Studio 2022 / 2026 |
 
-> 编译时 `NU1701`（SkiaSharp.Views.WPF）为已知警告，**不影响运行**。
+> `SkiaSharp.Views.WPF` 在还原时可能报兼容性警告 `NU1701`。
 
 ---
 
@@ -338,18 +340,15 @@ dotnet run --project "Chassis Master Test Suite.csproj"
 
 也可在 Visual Studio 中按 **F5** 调试。日常运行先用 `rebuild.cmd` 增量构建，再打开 `bin\Release\net10.0-windows10.0.17763.0\Chassis Master Test Suite.exe`。完整验证运行 `scripts\Verify.ps1`，测试直接使用本次 Release 输出。
 
-### 一键重建 `rebuild.cmd`
+### 构建与验证
 
-强杀占用中的 exe → 删 `bin` / `obj` → `dotnet build`。适用于：
+`rebuild.cmd` 调用验证脚本的 `-BuildOnly` 模式，增量构建主程序。需要重新编译时运行 `rebuild.cmd -Rebuild`。如果出现文件占用错误，请保存工作并关闭对应的运行实例，保留 `Recordings` 中的录制文件。
 
-- VS XAML 误报大量 `CS0103`  
-- `MSB3021` / `MSB3027` 文件被占用  
+完整验证需要 Python、.NET SDK 和 Node.js。在 PowerShell 中运行以下命令。
 
-```bash
-dotnet test "Chassis Master Test Suite.sln" -c Release
+```powershell
+.\scripts\Verify.ps1
 ```
-
-质量备注见 `CHANGELOG-quality.md`。
 
 ---
 
@@ -426,7 +425,7 @@ Recordings\CMTS_yyyyMMdd_HHmmss.vbo
 1. 点顶部 **Load**（或切到 **Offline** 后在离线页打开）。  
 2. 对话框过滤：`*.vbo;*.kml;*.kmz;*.xcom;*.ncom`（也可按类型单选）。  
 3. 可打开多个文件；Files 芯片常显；VBO / NCOM 曲线默认叠加；KML/KMZ 叠画到 Track Map；**XCOM 按流拆成多条**（`#sN-…`），不混轨。  
-4. 芯片可改颜色（色块 + 色号）；曲线与地图轨迹跟 `ColorHex`。  
+4. 单文件默认按通道配色。多文件对比时，每个文件的曲线与轨迹使用该文件的颜色。点击色块可手动改色，也可切回「单文件按通道配色」。
 5. 曲线 / Track Map / Dashboard 共用历史缓冲；点芯片 focus 某一文件。  
 6. **Clear** 清空已打开文件。  
 7. **注意**：打开文件会替换/合并离线历史；若 Online 源仍在推流，行为以当前 Online/Offline 模式为准。
@@ -435,15 +434,15 @@ Recordings\CMTS_yyyyMMdd_HHmmss.vbo
 
 | 操作 | 行为 |
 |---|---|
-| 横轴标签 | 同会话约 2h 内用**北京时间**；跨度更大时用各文件相对 **Elapsed (s)** |
-| **左键** 点击 / 拖动 | 竖向光标；Dashboard 冻结为该点 |
+| 共享横轴 | 在「X 轴」下拉列表滚动选择时间、经过时间、行驶距离或通道。刻度固定在曲线区底部，多图同步平移和缩放 |
+| **左键** 点击 / 拖动 | 光标联动仪表盘与轨迹。经过时间标签如 `0:56.91`，详细读数仍保留毫秒 |
+| 最近1分钟 | 在线模式选择「时间」轴并退出试次对比后可用。勾选后持续跟随最新 60 秒数据，与自动缩放互斥 |
 | **中键** 拖动 | 平移视野（取消 Auto；对比模式同样可用） |
-| **滚轮**（未聚焦） | 默认滚动曲线区；**点击**曲线聚焦后滚轮才缩放 |
-| **右键** / 聚焦后滚轮 | 缩放（取消 Auto） |
+| **滚轮** | 仅上下滚动图表列表。点击曲线后仍保持滚动，到达边界后不改变视野 |
+| **右键拖动** | 缩放曲线（取消 Auto） |
 | **拖选 X 区间** | Measure：左下 min/max/avg；`Ctrl+Shift+C` 复制；`Esc` 清除 |
-| **X Auto Scale** | 勾选时随数据自动缩放；人手操作后取消勾选 |
-| Reset View | 恢复自动缩放视野（工具栏左侧：Reset View → Mark Region → Add Gate） |
-| 多 Plot | **Add Plot** 在 **Remove Plot** 左侧；+ Channel 右侧通道芯片；拖分割条改高度；黄色光标跨图联动；**共用 X 缩放/平移**；标记/裁剪编辑按钮靠右；面板最大化箭头在最右侧 |
+| **X Auto Scale** | 勾选时随数据自动缩放。中键平移或右键缩放时取消勾选，滚轮滚动保留当前状态 |
+| 重置视图 | 恢复自动缩放视野。区间标记和在光标处添加门线也在曲线工具栏中 |
 
 ### 8. Track Map 与 Gate（2D / 3D）
 
@@ -466,7 +465,7 @@ Recordings\CMTS_yyyyMMdd_HHmmss.vbo
 - **Add Gauge**：添加数字表盘；拖动移动，边角缩放；`×` 删除。  
 - 点标题打开绑定选择器：Live 通道或 Test Results / Pass 值。  
 - 无光标显示最新实时值；有光标（曲线或地图）冻结为选中样本。  
-- 缩小 Dashboard 分区时表盘位置/大小不变，可溢出裁切。
+- 默认表盘随面板尺寸调整。手动排布后保留自定义位置和大小，空间不足时可滚动查看。
 
 ### 10. Test Results
 
@@ -487,12 +486,11 @@ Recordings\CMTS_yyyyMMdd_HHmmss.vbo
 - Maths 通道注册后进入可用列表。  
 - 切回 UDP/GSpot 成功后恢复 `SetLiveCore()`。
 
-### 12. 多 Plot
+### 12. 多图与多通道
 
-- `+ Add Plot` 增加图（位于 `Remove Plot` 左侧）；每图可改名、`Auto Y`、`+ Channel`（通道芯片在右侧）、`Remove Plot`。  
-- 各图高度可拖拽调整并记忆；滚轮默认滚动，点击聚焦后再缩放。  
-- `X Axis` 可选横轴信号（默认时间）；多图黄色光标联动。  
-- Curves 面板标题栏最右侧为最大化/恢复。
+- 点击「添加曲线」新建图表。在每行左侧选择主通道，通过「+」添加通道，用「⋯」修改名称、编辑通道或移除曲线。
+- 每张图可单独启用 Y 轴自动缩放。拖动图表之间的分隔条可调整高度，底部共享横轴保持可见。
+- 文件显隐、改色和焦点选择在文件栏中完成。隐藏文件不会重排其他文件的颜色。
 
 ---
 
@@ -555,7 +553,7 @@ Racelogic 文本 VBO，目标可被 **VBOX Test Suite** 打开。固定段：`[h
 - [x] Track Map 在线底图（可开关、多图源）（2026-10-10）
 - [x] KML/KMZ 导入（Phase 1：gx:Track / LineString → TrackMap 叠画；两步路速度 m/s→km/h）（2026-10-12）
 - [x] Layout：关 Test Results 后 Dashboard|Map 并排可拖（2026-10-12）
-- [x] Test Curve UX：滚轮滚动优先、点击聚焦缩放、通道芯片、可调高度、光标联动（2026-10-10）
+- [x] Test Curve UX：滚轮上下滚动、右键拖动缩放、通道芯片、可调高度、光标联动（2026-10-10）
 - [x] Cesium 3D Track Map（Ground 默认、航向光标、贴轨 Gate、无夸张倍率、底图开关网格）（2026-10-14 … 2026-10-26）
 - [x] Gate 跨 2D / 3D / 曲线同步（GateStore + ColorHex）（2026-10-26）
 - [x] 按文件着色（芯片色块 + 曲线/地图同色，路径记忆）（2026-10-26）
@@ -631,14 +629,8 @@ Racelogic 文本 VBO，目标可被 **VBOX Test Suite** 打开。固定段：`[h
 - OxTS：`docs/xcom-ANALYSIS.md`、`docs/xcom-channels.md`；示例 `samples/oxts-xcom/`  
 - 版本策略：`VERSIONING.md`；代理约定：`AGENTS.md`、`.ai-workflows/`
 
-## Tests / quality
+## 测试与质量
 
-Minimal xUnit project: `ChassisMasterTestSuite.Tests`（`net10.0`，stock xUnit）。
-
-覆盖纯逻辑（经 linked 生产源）：历史缓冲、DataBus、降采样、UDP 序列化、VBO 经度往返、GSpot `pos`、Maths、Gate/`.vbts` 导入、KML/KMZ（含两步路速度换算）、OxTS 相关单测、SessionMemory 等——无 WPF / 无实网。XCOM 冒烟另见 `tools/OxTSSmoke`。
-
-```bash
-dotnet test "Chassis Master Test Suite.sln" -c Release
-```
-
-Quality notes: see `CHANGELOG-quality.md`.
+- 逻辑测试覆盖历史缓冲、数据总线、文件解析、试验计算、门线判定、会话恢复和吸附布局。
+- WPF 测试覆盖渲染、命令绑定、共享横轴、主题和交互。地图脚本测试覆盖轨迹、回放和相机跟随。
+- 完整验证见[构建与验证](#构建与验证)。XCOM 冒烟工具在 `tools/OxTSSmoke`，历史记录见 [CHANGELOG-quality.md](CHANGELOG-quality.md)。

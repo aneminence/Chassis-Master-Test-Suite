@@ -71,8 +71,20 @@
     <SolidColorBrush x:Key="SimulatorLabelForeground" Color="#D5BA80"/>
     <SolidColorBrush x:Key="OnlineStatusBrush" Color="#6FCF97"/>
     <SolidColorBrush x:Key="RecordActiveForeground" Color="#E05A4F"/>
+    <SolidColorBrush x:Key="MapGridLine" Color="#272621"/>
     <SolidColorBrush x:Key="PlotGridLineBrush" Color="#2A2722"/>
     <Color x:Key="AccentColor">#E6B56E</Color>
     <Color x:Key="ShadowColor">#000000</Color>
 
+    <SolidColorBrush x:Key="WorkspaceGold" Color="#D4AF37"/>
+    <SolidColorBrush x:Key="WorkspacePanel" Color="#12110F"/>
+    <SolidColorBrush x:Key="WorkspaceChrome" Color="#17191D"/>
+    <SolidColorBrush x:Key="WorkspaceHeader" Color="#232225"/>
+    <SolidColorBrush x:Key="WorkspaceEdge" Color="#625848"/>
+    <SolidColorBrush x:Key="WorkspaceFlyout" Color="#28252A"/>
+    <SolidColorBrush x:Key="WorkspaceWash" Color="#080705"/>
+    <SolidColorBrush x:Key="WorkspaceTile" Color="#1A1916"/>
+    <SolidColorBrush x:Key="WorkspaceInset" Color="#1A1916"/>
+    <SolidColorBrush x:Key="WorkspaceStripe" Color="#12110F"/>
+    <SolidColorBrush x:Key="AcrylicTint" Color="#AC303237"/>
 </ResourceDictionary>

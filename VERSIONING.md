@@ -1,5 +1,7 @@
 # CMTS 版本规范（VERSIONING）
 
+> 2026-12-29 Windows 项目版本升至 **0.4.0**，包含黑金工作区、四面板吸附布局和固定共享横轴。此次仅更新源码与文档，已发布的预览版仍为 [v0.3.7](docs/releases/v0.3.7.md)。
+
 > 2026-12-15 按负责人指定将补丁号加一，项目版本 0.3.7，标签 v0.3.7，继续发布预览版。见 [发布说明](docs/releases/v0.3.7.md)。
 
 > 2026-12-08 更新：用户要求为 **0.3.6** 将版本末位加一，更新 README，推送 GitHub 并发布预览版 Release。主 `.csproj` `<Version>`、tag `v0.3.6` 与预览版 Release 对齐；继续使用 prerelease。发布说明见 docs/releases/v0.3.6.md。
@@ -27,19 +29,16 @@
 
 ## 当前基线与发布史
 
-### 现行账本（2026-11-06 起）
+### 现行账本（2026-12-29）
 
-| 项 | 状态 |
-|----|------|
-| 最新已发布号 | **`0.3.1`**（GitHub **prerelease**） |
-| Tag | **`v0.3.1`**（挂在发版时的 `main`） |
-| 主 `.csproj` `<Version>` | **`0.3.1`**（与 tag / Release 一致） |
-| GitHub Release | [v0.3.1](https://github.com/aneminence/Chassis-Master-Test-Suite/releases/tag/v0.3.1)（2026-11-06 Asia/Shanghai；Windows x64 portable zip + sha256）；上一版 [v0.3.0](https://github.com/aneminence/Chassis-Master-Test-Suite/releases/tag/v0.3.0) |
-| 发版方式 | 推送匹配 `v*` 的 tag 后，`.github/workflows/release.yml` 自动构建并创建 **prerelease** |
-| 下一补丁预览（仅修复/文档/测试/同内容重打） | **`0.3.2`** |
-| 下一功能预览（含新功能或可能破坏既有用法） | **`0.4.0`** |
+| 项目 | 版本与状态 |
+| --- | --- |
+| 主项目 `<Version>` | **`0.4.0`**，开发期功能版本 |
+| 已发布的预览版 | [v0.3.7](https://github.com/aneminence/Chassis-Master-Test-Suite/releases/tag/v0.3.7)，2026-12-15 |
+| 上一预览版 | [v0.3.6](docs/releases/v0.3.6.md) |
+| 发布方式 | 经授权后推送 `vX.Y.Z` 标签，触发 `.github/workflows/release.yml` 构建并创建预览版 |
 
-**禁止**再延续 `0.21.x` 写法。未经用户宣告稳定，不得升 **`1.0.0`**。
+禁止再延续 `0.21.x` 写法。未经用户宣告稳定，不得升 `1.0.0`。
 
 ### 本地打包史（规范写入前；仍作对照）
 
@@ -67,7 +66,7 @@
 | `D:\CMTS\release\` 文件夹名 | 应含同一 `X.Y.Z`（如 `...-0.3.0-win-x64`） |
 | `CHANGELOG-quality.md` / README | 可记变更，**不**定义产品版本 |
 
-**对齐**：发版前把 `<Version>` 写成目标 `0.x.y`（现行账本为 **`0.3.1`**）。  
+发版前核对 `<Version>` 与目标 `0.x.y` 一致。
 **未获用户发版/bump 指示前**：Agent 不得擅自改 `<Version>`、打 tag、触发 Release，或在 `D:\CMTS\release` 打新包。
 
 ---
@@ -98,7 +97,7 @@
 
 适用：用户明确要求「把当前 `main` 打成预览包 / 发版」（仍为 `0.x.y`，不是 `1.0.0`）。
 
-1. **基线** = 最近一次按本规范发布的号（现行：**`0.3.1`**）。
+1. **基线** = 最近一次按本规范发布的版本号，以 [GitHub Releases](https://github.com/aneminence/Chassis-Master-Test-Suite/releases) 为准。
 2. **分类 `main` 相对基线的变更**（禁止拍脑袋）：
    - 仅修复 / 文档 / 测试 / 同内容重打 → **`y+1`**（例：`0.3.0` → `0.3.1`）
    - 含新功能或可能破坏既有用法 → **`x+1`，`y=0`**（例：`0.3.0` → **`0.4.0`**）
@@ -177,7 +176,7 @@
 [ ] 改 Version / 打包 / 打 tag / Release 前已 Read VERSIONING.md
 [ ] 用户明确要求发版、打包或 bump
 [ ] 使用 SemVer 0.x.y（三数字）；禁止 0.21.0 式写法
-[ ] 账本基线：已发布 0.3.1（prerelease）；下一补丁多为 0.3.2，下一功能多为 0.4.0（用户要求时）
+[ ] 已核对最新发布标签、主项目版本和本次授权的目标版本
 [ ] 未经用户宣告稳定不得升 1.0.0
 [ ] SSOT = 主 csproj <Version>；发版 tag = vX.Y.Z；VERSION.txt 从 SSOT 生成
 [ ] 不把 SDK 默认 1.0.0 认成正式 1.0.0
@@ -188,4 +187,4 @@
 
 ## English (short)
 
-CMTS follows **SemVer 2.0.0** on **`0.x.y`** until the maintainer declares **`1.0.0`**. Current shipped baseline is **`0.3.1`** (GitHub **prerelease** tag `v0.3.1`; `<Version>` matches; previous prerelease `v0.3.0`). Older local-only packs under `D:\CMTS\release` (`0.1-preview` → `0.2.0` → folder `0.2.1` whose `VERSION.txt` wrongly said `0.21.0`) are historical. **Do not continue `0.21`-style numbers.** Next patch preview, when asked, is usually **`0.3.2`**; next feature preview is usually **`0.4.0`**. SSOT: `<Version>` in `Chassis Master Test Suite.csproj`; shipping pushes tag **`vX.Y.Z`** so `release.yml` builds the Windows portable zip as a prerelease. Docs-only work must not pack or bump. Humans and AI agents must read this file before any version change.
+CMTS follows **SemVer 2.0.0** on **`0.x.y`** until the maintainer declares **`1.0.0`**. The project version is **`0.4.0`**. The latest published preview is **`v0.3.7`**. Older local-only packs under `D:\CMTS\release` (`0.1-preview` → `0.2.0` → folder `0.2.1` whose `VERSION.txt` wrongly said `0.21.0`) are historical. **Do not continue `0.21`-style numbers.** The main project’s `<Version>` controls the application version. A separate authorized tag push triggers the preview release workflow. Humans and AI agents must read this file before any version change.

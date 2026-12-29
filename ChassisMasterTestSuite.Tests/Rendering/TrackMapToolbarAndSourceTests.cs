@@ -45,7 +45,13 @@ public class TrackMapToolbarAndSourceTests
     public void SharedGateToolbar_FloatsInsideMapAboveLegend()
     {
         var document = ReadProductionXaml();
+        var toggle = Named(document, "GateToolsToggle");
+        Assert.Equal(Wpf + "Button", toggle.Name);
+        Assert.Equal("GateToolsToggle_Click", (string?)toggle.Attribute("Click"));
+        AssertOutsideModeSpecificHosts(toggle);
+        Assert.Contains(toggle.Ancestors(), el => el.Name == Wpf + "ToolBar");
         var toolbar = Named(document, "GateToolbarPanel");
+        Assert.Equal("Collapsed", (string?)toolbar.Attribute("Visibility"));
         var surface = Named(document, "MapSurface");
         var browser = Named(document, "Map3DWebView");
         Assert.Contains(surface, toolbar.Ancestors());
@@ -57,12 +63,12 @@ public class TrackMapToolbarAndSourceTests
         foreach (var name in new[]
         {
             "AddGateButton", "GateCombo", "GateWidthBox", "RenameGateButton",
-            "DeleteGateButton", "DeleteAllGatesButton", "ImportGatesButton", "ExportGatesButton"
+            "GateHeadingButton", "DeleteGateButton", "DeleteAllGatesButton", "ImportGatesButton", "ExportGatesButton"
         })
         {
             var control = Named(document, name);
             Assert.Contains(toolbar, control.Ancestors());
-            AssertOutsideModeSpecificHosts(control);
+            AssertOutsideModeSpecificHosts(control, toolbar);
             Assert.NotEqual("False", (string?)control.Attribute("IsEnabled"));
         }
     }
@@ -183,13 +189,14 @@ public class TrackMapToolbarAndSourceTests
 
     private static int GridRow(XElement element) => (int?)element.Attribute("Grid.Row") ?? 0;
 
-    private static void AssertOutsideModeSpecificHosts(XElement element)
+    private static void AssertOutsideModeSpecificHosts(XElement element, XElement? expandable = null)
     {
         foreach (var parent in element.AncestorsAndSelf())
         {
             var name = (string?)parent.Attribute(Xaml + "Name");
             Assert.DoesNotContain(name, new[] { "Map2DHost", "Map3DHost", "Map2DToolbar", "Map3DToolbar" });
-            Assert.NotEqual("Collapsed", (string?)parent.Attribute("Visibility"));
+            if (parent != expandable)
+                Assert.NotEqual("Collapsed", (string?)parent.Attribute("Visibility"));
             Assert.NotEqual("Hidden", (string?)parent.Attribute("Visibility"));
         }
     }

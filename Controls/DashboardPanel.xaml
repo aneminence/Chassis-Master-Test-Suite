@@ -1,7 +1,7 @@
 <UserControl x:Class="Chassis_Master_Test_Suite.Controls.DashboardPanel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             Background="{DynamicResource PanelBackground}">
+             Background="Transparent">
 
     <UserControl.Resources>
         <Style x:Key="DashToolButton" TargetType="Button" BasedOn="{StaticResource HeaderButtonStyle}">
@@ -11,10 +11,10 @@
         </Style>
     </UserControl.Resources>
 
-    <Border BorderBrush="{DynamicResource BorderBrushSoft}"
+    <Border Background="{DynamicResource WorkspacePanel}" BorderBrush="{DynamicResource WorkspaceEdge}"
             BorderThickness="1"
-            CornerRadius="6"
-            Padding="10">
+            CornerRadius="8"
+            Padding="6">
 
         <Grid>
             <Grid.RowDefinitions>
@@ -24,57 +24,44 @@
             </Grid.RowDefinitions>
 
             <!-- Header: fixed maximize column so it is never covered -->
-            <Grid Grid.Row="0" Margin="0,0,0,8">
+            <Grid Grid.Row="0" Margin="-6,-6,-6,6" Height="48" Background="Transparent" Tag="DockHandle">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" MinWidth="0"/>
-                    <ColumnDefinition Width="36"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="40"/>
                 </Grid.ColumnDefinitions>
-
-                <Grid Grid.Column="0" ClipToBounds="True" Margin="0,0,8,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" MinWidth="0"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel Grid.Column="0"
-                                Orientation="Horizontal"
-                                VerticalAlignment="Center">
-                        <TextBlock x:Name="TitleText"
-                                   Text="Dashboard"
-                                   Foreground="{DynamicResource TextPrimary}"
-                                   FontSize="14"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center"/>
-                        <TextBlock x:Name="CursorModeText"
-                                   Text=""
-                                   Foreground="{DynamicResource AccentBrush}"
-                                   FontSize="12"
-                                   Margin="10,0,0,0"
-                                   VerticalAlignment="Center"/>
-                    </StackPanel>
-
-                    <ScrollViewer Grid.Column="1"
-                                  HorizontalScrollBarVisibility="Auto"
-                                  VerticalScrollBarVisibility="Disabled"
-                                  VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button x:Name="AddGaugeButton"
-                                    Content="Add Gauge"
-                                    Style="{StaticResource DashToolButton}"
-                                    Click="AddGaugeButton_Click"
-                                    ToolTip="Add a Default numeric gauge"/>
-                            <Button x:Name="ResetLayoutButton"
-                                    Content="Reset"
-                                    Style="{StaticResource DashToolButton}"
-                                    Margin="0"
-                                    Click="ResetLayoutButton_Click"
-                                    ToolTip="Reset gauges to default layout"/>
-                        </StackPanel>
-                    </ScrollViewer>
-                </Grid>
-
+                <Border Grid.ColumnSpan="3" CornerRadius="7,7,0,0" IsHitTestVisible="False"
+                        Background="{DynamicResource WorkspaceHeader}"/>
+                <StackPanel Orientation="Horizontal" Margin="13,0,12,0" Cursor="Hand" VerticalAlignment="Center" Background="Transparent">
+                    <TextBlock Text="&#xEC4A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{DynamicResource WorkspaceGold}" FontSize="17" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                    <TextBlock x:Name="TitleText"
+                               Text="Dashboard"
+                               Foreground="{DynamicResource TextPrimary}"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+                <ToolBar Grid.Column="1" Style="{StaticResource WorkspaceCommands}">
+                    <Button x:Name="AddGaugeButton" Tag="&#xE710;"
+                            Content="Add Gauge"
+                            Style="{StaticResource WorkspaceCommand}"
+                            Click="AddGaugeButton_Click"
+                            ToolTip="Add a Default numeric gauge"/>
+                    <TextBlock x:Name="CursorModeText"
+                               Text=""
+                               Foreground="{DynamicResource AccentBrush}"
+                               FontSize="12"
+                               Margin="10,0,0,0"
+                               VerticalAlignment="Center"/>
+                    <Button ToolBar.OverflowMode="Always" x:Name="ResetLayoutButton"
+                            Content="Reset"
+                            Style="{StaticResource WorkspaceCommand}"
+                            Margin="0"
+                            Click="ResetLayoutButton_Click"
+                            ToolTip="Reset gauges to default layout"/>
+                </ToolBar>
                 <Button x:Name="MaximizeButton"
-                        Grid.Column="1"
+                        Grid.Column="2"
                         Content="{x:Null}"
                         Style="{StaticResource DashToolButton}"
                         Width="34"
@@ -103,15 +90,14 @@
 
             <!-- Free-form gauge canvas -->
             <Border Grid.Row="2"
-                    Background="{DynamicResource SurfaceSunken}"
-                    BorderBrush="{DynamicResource BorderBrushSoft}"
-                    BorderThickness="1"
-                    CornerRadius="4"
-                    ClipToBounds="True">
-                <Canvas x:Name="GaugeCanvas"
-                        Background="Transparent"
-                        ClipToBounds="True"
-                        SizeChanged="GaugeCanvas_SizeChanged"/>
+                    Background="Transparent" ClipToBounds="True">
+                <ScrollViewer x:Name="GaugeViewport" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                              CanContentScroll="False" SizeChanged="GaugeCanvas_SizeChanged">
+                    <Canvas x:Name="GaugeCanvas"
+                            Background="Transparent"
+                            ClipToBounds="True"
+                            SizeChanged="GaugeCanvas_SizeChanged"/>
+                </ScrollViewer>
             </Border>
         </Grid>
     </Border>

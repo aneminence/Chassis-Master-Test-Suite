@@ -2,77 +2,109 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- Dark theme (gold accent) -->
-    <SolidColorBrush x:Key="AppBackdropBrush" Color="Transparent"/>
-    <SolidColorBrush x:Key="AppBackground" Color="#0B0E12"/>
-    <SolidColorBrush x:Key="PanelBackground" Color="#12171E"/>
-    <SolidColorBrush x:Key="CardBackground" Color="#0E131A"/>
-    <SolidColorBrush x:Key="BorderBrushSoft" Color="#1E2530"/>
-    <SolidColorBrush x:Key="AccentBrush" Color="#C8A34A"/>
-    <SolidColorBrush x:Key="TextPrimary" Color="#E6EAF0"/>
-    <SolidColorBrush x:Key="TextSecondary" Color="#8A94A6"/>
-    <SolidColorBrush x:Key="TextMuted" Color="#5A6474"/>
-    <SolidColorBrush x:Key="TextBright" Color="#C3CBD8"/>
-    <SolidColorBrush x:Key="ToolButtonBackground" Color="#161D26"/>
-    <SolidColorBrush x:Key="ToolButtonBorder" Color="#26303C"/>
-    <SolidColorBrush x:Key="ToolButtonHoverBackground" Color="#1E2732"/>
-    <SolidColorBrush x:Key="NavHoverBackground" Color="#151C24"/>
-    <SolidColorBrush x:Key="NavActiveBackground" Color="#1A212B"/>
+    <LinearGradientBrush x:Key="AppBackdropBrush" StartPoint="0,0" EndPoint="0.94,0.6" Opacity="0.92">
+        <GradientStop Color="#373737" Offset="0"/>
+        <GradientStop Color="#242424" Offset="0.17"/>
+        <GradientStop Color="#0E0E0E" Offset="0.38"/>
+        <GradientStop Color="#303030" Offset="0.65"/>
+        <GradientStop Color="#202020" Offset="0.86"/>
+        <GradientStop Color="#161616" Offset="1"/>
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="AppBackground" Color="#151515"/>
+    <SolidColorBrush x:Key="PanelBackground" Color="#1B1B1B"/>
+    <SolidColorBrush x:Key="CardBackground" Color="#121212"/>
+    <SolidColorBrush x:Key="BorderBrushSoft" Color="#3F3F3F"/>
+    <SolidColorBrush x:Key="AccentBrush" Color="#EBC36A"/>
+    <SolidColorBrush x:Key="TextPrimary" Color="#F5F5F5"/>
+    <SolidColorBrush x:Key="TextSecondary" Color="#D0D0D0"/>
+    <SolidColorBrush x:Key="TextMuted" Color="#ADADAD"/>
+    <SolidColorBrush x:Key="TextBright" Color="#FAFAFA"/>
+    <SolidColorBrush x:Key="ToolButtonBackground" Color="#A62A2A2A"/>
+    <SolidColorBrush x:Key="ToolButtonBorder" Color="#505050"/>
+    <SolidColorBrush x:Key="ToolButtonHoverBackground" Color="#404040"/>
+    <SolidColorBrush x:Key="NavHoverBackground" Color="#292929"/>
+    <SolidColorBrush x:Key="NavActiveBackground" Color="#353535"/>
     <SolidColorBrush x:Key="DangerHoverBackground" Color="#2A1A1C"/>
     <SolidColorBrush x:Key="DangerHoverBorder" Color="#7A3B3F"/>
     <SolidColorBrush x:Key="DangerHoverForeground" Color="#E08A8A"/>
-    <SolidColorBrush x:Key="SplitterBackground" Color="#1E2530"/>
-    <SolidColorBrush x:Key="MapCanvasBackground" Color="#0A0F15"/>
-    <SolidColorBrush x:Key="ScrollBarTrackBrush" Color="#0E131A"/>
-    <SolidColorBrush x:Key="ScrollBarThumbBrush" Color="#2A3644"/>
-    <SolidColorBrush x:Key="ScrollBarThumbHoverBrush" Color="#3A4656"/>
+    <SolidColorBrush x:Key="SplitterBackground" Color="#252525"/>
+    <SolidColorBrush x:Key="MapCanvasBackground" Color="#111111"/>
+    <SolidColorBrush x:Key="ScrollBarTrackBrush" Color="#1C1C1C"/>
+    <SolidColorBrush x:Key="ScrollBarThumbBrush" Color="#666666"/>
+    <SolidColorBrush x:Key="ScrollBarThumbHoverBrush" Color="#999999"/>
     <SolidColorBrush x:Key="ScrollBarThumbDragBrush" Color="#C8A34A"/>
-    <SolidColorBrush x:Key="ScrollBarButtonBrush" Color="#12171E"/>
-    <SolidColorBrush x:Key="ScrollBarGlyphBrush" Color="#8A94A6"/>
-    <SolidColorBrush x:Key="LayoutInactiveBackground" Color="#1A222C"/>
-    <SolidColorBrush x:Key="LayoutInactiveBorder" Color="#3A4554"/>
-    <SolidColorBrush x:Key="LayoutInactiveForeground" Color="#A8B0BC"/>
-    <SolidColorBrush x:Key="LayoutActiveBackground" Color="#1E2834"/>
-    <SolidColorBrush x:Key="LayoutActiveBorder" Color="#C8A34A"/>
-    <SolidColorBrush x:Key="LayoutActiveForeground" Color="#C8A34A"/>
-    <SolidColorBrush x:Key="InputBackground" Color="#161D26"/>
-    <SolidColorBrush x:Key="InputBorder" Color="#26303C"/>
-    <SolidColorBrush x:Key="MenuDropdownBackground" Color="#0E1319"/>
-    <SolidColorBrush x:Key="MenuItemHoverBackground" Color="#222C38"/>
-    <SolidColorBrush x:Key="MenuItemSelectedBackground" Color="#2A3644"/>
-    <SolidColorBrush x:Key="PopupBackground" Color="#12171E"/>
-    <SolidColorBrush x:Key="PopupBorder" Color="#C8A34A"/>
-    <SolidColorBrush x:Key="ComboItemHoverBackground" Color="#1E2834"/>
-    <SolidColorBrush x:Key="ComboItemSelectedBackground" Color="#243040"/>
-    <SolidColorBrush x:Key="ComboDropdownBackground" Color="#12171E"/>
-    <SolidColorBrush x:Key="SurfaceElevated" Color="#1E2834"/>
-    <SolidColorBrush x:Key="SurfaceSunken" Color="#0A0E14"/>
-    <SolidColorBrush x:Key="SurfaceDeep" Color="#0E131A"/>
-    <SolidColorBrush x:Key="SeparatorStrong" Color="#26303C"/>
-    <SolidColorBrush x:Key="DisabledForeground" Color="#5A6474"/>
-    <SolidColorBrush x:Key="SuccessBrush" Color="#3FBF6F"/>
+    <SolidColorBrush x:Key="ScrollBarButtonBrush" Color="#282828"/>
+    <SolidColorBrush x:Key="ScrollBarGlyphBrush" Color="#A0A0A0"/>
+    <SolidColorBrush x:Key="LayoutInactiveBackground" Color="#171717"/>
+    <SolidColorBrush x:Key="LayoutInactiveBorder" Color="#434343"/>
+    <SolidColorBrush x:Key="LayoutInactiveForeground" Color="#CFCFCF"/>
+    <SolidColorBrush x:Key="LayoutActiveBackground" Color="#383838"/>
+    <SolidColorBrush x:Key="LayoutActiveBorder" Color="#EBC36A"/>
+    <SolidColorBrush x:Key="LayoutActiveForeground" Color="#EBC36A"/>
+    <SolidColorBrush x:Key="InputBackground" Color="#242424"/>
+    <SolidColorBrush x:Key="InputBorder" Color="#4A4A4A"/>
+    <SolidColorBrush x:Key="MenuDropdownBackground" Color="#222222"/>
+    <SolidColorBrush x:Key="MenuItemHoverBackground" Color="#24FFFFFF"/>
+    <SolidColorBrush x:Key="MenuItemSelectedBackground" Color="#393939"/>
+    <SolidColorBrush x:Key="PopupBackground" Color="#1C1C1C"/>
+    <SolidColorBrush x:Key="PopupBorder" Color="#636363"/>
+    <SolidColorBrush x:Key="ComboItemHoverBackground" Color="#404040"/>
+    <SolidColorBrush x:Key="ComboItemSelectedBackground" Color="#D8353535"/>
+    <SolidColorBrush x:Key="ComboDropdownBackground" Color="#222222"/>
+    <SolidColorBrush x:Key="SurfaceElevated" Color="#2C2C2C"/>
+    <SolidColorBrush x:Key="SurfaceSunken" Color="#151515"/>
+    <SolidColorBrush x:Key="SurfaceDeep" Color="#101010"/>
+    <SolidColorBrush x:Key="SeparatorStrong" Color="#373737"/>
+    <SolidColorBrush x:Key="DisabledForeground" Color="#A6A6A6"/>
+    <SolidColorBrush x:Key="SuccessBrush" Color="#56D79B"/>
     <SolidColorBrush x:Key="DangerBrush" Color="#E05252"/>
     <SolidColorBrush x:Key="SuccessSoftBackground" Color="#333DDC97"/>
     <SolidColorBrush x:Key="DangerSoftBackground" Color="#33E05A5A"/>
-    <SolidColorBrush x:Key="OverlayScrim" Color="#E612171E"/>
-    <SolidColorBrush x:Key="HudBackground" Color="#CC161D26"/>
-    <SolidColorBrush x:Key="MapPlaceholderForeground" Color="#4A5568"/>
-    <SolidColorBrush x:Key="MapHintForeground" Color="#39424F"/>
-    <SolidColorBrush x:Key="DataGridBackground" Color="#0E131A"/>
-    <SolidColorBrush x:Key="DataGridRowBackground" Color="#0E131A"/>
-    <SolidColorBrush x:Key="DataGridAltRowBackground" Color="#12171E"/>
-    <SolidColorBrush x:Key="DataGridHeaderBackground" Color="#1A222D"/>
-    <SolidColorBrush x:Key="DataGridHeaderForeground" Color="#8A94A6"/>
-    <SolidColorBrush x:Key="DataGridHeaderHoverBackground" Color="#243040"/>
-    <SolidColorBrush x:Key="GridLineBrush" Color="#1E2530"/>
-    <SolidColorBrush x:Key="WindowChromeBackground" Color="#11151A"/>
+    <SolidColorBrush x:Key="OverlayScrim" Color="#E6111111"/>
+    <SolidColorBrush x:Key="HudBackground" Color="#B5141414"/>
+    <SolidColorBrush x:Key="MapPlaceholderForeground" Color="#ABABAB"/>
+    <SolidColorBrush x:Key="MapHintForeground" Color="#ABABAB"/>
+    <SolidColorBrush x:Key="DataGridBackground" Color="#141414"/>
+    <SolidColorBrush x:Key="DataGridRowBackground" Color="#191919"/>
+    <SolidColorBrush x:Key="DataGridAltRowBackground" Color="#222222"/>
+    <SolidColorBrush x:Key="DataGridHeaderBackground" Color="#CE232323"/>
+    <SolidColorBrush x:Key="DataGridHeaderForeground" Color="#E5E5E5"/>
+    <SolidColorBrush x:Key="DataGridHeaderHoverBackground" Color="#363636"/>
+    <SolidColorBrush x:Key="GridLineBrush" Color="#363636"/>
+    <SolidColorBrush x:Key="WindowChromeBackground" Color="#101010"/>
     <SolidColorBrush x:Key="SimulatorPanelBackground" Color="#CC111820"/>
     <SolidColorBrush x:Key="SimulatorButtonBackground" Color="#28313A"/>
     <SolidColorBrush x:Key="SimulatorMutedForeground" Color="#9AA7B5"/>
     <SolidColorBrush x:Key="SimulatorLabelForeground" Color="#AEB8C2"/>
     <SolidColorBrush x:Key="OnlineStatusBrush" Color="#72D572"/>
     <SolidColorBrush x:Key="RecordActiveForeground" Color="#E08A8A"/>
-    <SolidColorBrush x:Key="PlotGridLineBrush" Color="#232C38"/>
+    <SolidColorBrush x:Key="MapGridLine" Color="#252525"/>
+    <SolidColorBrush x:Key="PlotGridLineBrush" Color="#2B2B2B"/>
     <Color x:Key="AccentColor">#C8A34A</Color>
     <Color x:Key="ShadowColor">#000000</Color>
 
+    <SolidColorBrush x:Key="WorkspaceGold" Color="#EBC36A"/>
+    <SolidColorBrush x:Key="WorkspacePanel" Color="#39020202"/>
+    <SolidColorBrush x:Key="WorkspaceWash" Color="#39090909"/>
+    <SolidColorBrush x:Key="WorkspaceTile" Color="#CA0F0F0F"/>
+    <SolidColorBrush x:Key="WorkspaceInset" Color="#D8111111"/>
+    <SolidColorBrush x:Key="WorkspaceStripe" Color="#0AFFFFFF"/>
+    <LinearGradientBrush x:Key="WorkspaceChrome" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#8F070707" Offset="0"/>
+        <GradientStop Color="#65050505" Offset="0.43"/>
+        <GradientStop Color="#46040404" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="WorkspaceHeader" StartPoint="0,0" EndPoint="0,1">
+        <!-- A single thin reflection along the top edge. The body absorbs light. -->
+        <GradientStop Color="#3ECCCCCC" Offset="0"/>
+        <GradientStop Color="#06030303" Offset="0.022"/>
+        <GradientStop Color="#1D030303" Offset="0.44"/>
+        <GradientStop Color="#4B020202" Offset="1"/>
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="WorkspaceEdge" Color="#49B9B9B9"/>
+    <SolidColorBrush x:Key="WorkspaceFlyout" Color="#202020"/>
+    <LinearGradientBrush x:Key="AcrylicTint" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#96222222" Offset="0"/>
+        <GradientStop Color="#B20A0A0A" Offset="1"/>
+    </LinearGradientBrush>
 </ResourceDictionary>

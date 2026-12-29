@@ -37,6 +37,20 @@ public class ElapsedTimeAxisFormatTests
         Assert.Equal(expected, ElapsedTimeAxisFormat.ForReadout(left, right).Format(seconds));
     }
 
+    [Theory]
+    [InlineData(56.90, 120, "0:56.90")]
+    [InlineData(56.91, 120, "0:56.91")]
+    [InlineData(56.92, 120, "0:56.92")]
+    [InlineData(59.996, 120, "1:00.00")]
+    [InlineData(3599.996, 7200, "1:00:00.00")]
+    [InlineData(5.001, 30, "5.00")]
+    public void CursorBadge_ShowsHundredthsWithoutChangingDetailPrecision(
+        double seconds, double end, string expected)
+    {
+        Assert.Equal(expected, ElapsedTimeAxisFormat.ForCursorBadge(0, end).Format(seconds));
+        Assert.Equal(3, ElapsedTimeAxisFormat.ForReadout(0, end).DecimalPlaces);
+    }
+
     [Fact]
     public void InvalidValues_DoNotThrowOrRenderMisleadingNumbers()
     {

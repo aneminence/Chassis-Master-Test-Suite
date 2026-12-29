@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Chassis_Master_Test_Suite.Core;
 
 namespace Chassis_Master_Test_Suite.Themes;
@@ -50,6 +51,24 @@ public static class ThemeManager
         _ => "Dark"
     };
 
+    internal static bool AllowsTransparency
+    {
+        get
+        {
+            if (SystemParameters.HighContrast || !SystemParameters.ClientAreaAnimation) return false;
+            try
+            {
+                return Microsoft.Win32.Registry.GetValue(
+                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    "EnableTransparency", 1) is not 0;
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or System.IO.IOException)
+            {
+                return false;
+            }
+        }
+    }
+
     public static void Apply(AppThemeMode mode, CustomThemeColors? custom = null)
     {
         var app = Application.Current;
@@ -67,6 +86,19 @@ public static class ThemeManager
         if (mode == AppThemeMode.Custom && custom is not null)
             ApplyCustomOverrides(dict, custom);
 
+        if (!AllowsTransparency || mode == AppThemeMode.Custom)
+        {
+            dict["AppBackdropBrush"] = dict["AppBackground"];
+            dict["WorkspaceChrome"] = dict["PanelBackground"];
+            dict["WorkspacePanel"] = dict["WorkspaceStripe"] = dict["PanelBackground"];
+            dict["WorkspaceWash"] = dict["WorkspaceTile"] = dict["WorkspaceInset"] = dict["CardBackground"];
+            dict["WorkspaceEdge"] = dict["BorderBrushSoft"];
+            dict["WorkspaceHeader"] = dict["PanelBackground"];
+            foreach (var key in new[] { "WorkspaceFlyout", "MenuDropdownBackground", "ComboDropdownBackground" })
+                dict[key] = dict["CardBackground"];
+        }
+
+        dict["WorkspaceTexture"] = MaterialBrush(mode, AppearanceService.Preferences.WorkspaceMaterial, AllowsTransparency);
         var merged = app.Resources.MergedDictionaries;
         if (merged.Count == 0)
             merged.Add(dict);
@@ -75,6 +107,42 @@ public static class ThemeManager
 
         CurrentMode = mode;
         ThemeChanged?.Invoke(null, EventArgs.Empty);
+    }
+
+    internal static string NormalizeMaterial(string? name) => name switch
+    {
+        "Obsidian" or "Ebony" or "None" => name,
+        _ => "GoldVein"
+    };
+
+    internal static void RefreshMaterial()
+    {
+        if (Application.Current?.Resources.MergedDictionaries is { Count: > 0 } dictionaries)
+            dictionaries[0]["WorkspaceTexture"] = MaterialBrush(CurrentMode,
+                AppearanceService.Preferences.WorkspaceMaterial, AllowsTransparency);
+    }
+
+    // The brush spans the window once. No per-panel textures or work on telemetry updates.
+    internal static Brush MaterialBrush(AppThemeMode mode, string? name, bool enabled)
+    {
+        var material = NormalizeMaterial(name);
+        if (!enabled || material == "None" || mode is not (AppThemeMode.Dark or AppThemeMode.Glass))
+            return Brushes.Transparent;
+
+        var assembly = typeof(ThemeManager).Assembly.GetName().Name;
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.UriSource = new Uri($"pack://application:,,,/{assembly};component/Assets/Materials/{material}.jpg");
+        image.EndInit();
+        image.Freeze();
+        var brush = new ImageBrush(image)
+        {
+            Stretch = Stretch.UniformToFill,
+            Opacity = mode == AppThemeMode.Glass ? .56 : .68
+        };
+        brush.Freeze();
+        return brush;
     }
 
     private static ResourceDictionary LoadDictionary(string packUri)

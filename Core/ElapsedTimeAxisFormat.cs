@@ -26,6 +26,10 @@ public readonly record struct ElapsedTimeAxisFormat(int Components, int DecimalP
     public static ElapsedTimeAxisFormat ForReadout(double left, double right) =>
         ForRange(left, right, 0.001);
 
+    /// <summary>Only the moving badge uses hundredths, one sample interval at 100 Hz.</summary>
+    public static ElapsedTimeAxisFormat ForCursorBadge(double left, double right) =>
+        ForRange(left, right, 0.01);
+
     public string Format(double seconds)
     {
         if (!double.IsFinite(seconds))

@@ -19,6 +19,9 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../MainWindow.xaml" LogicalName="MainWindow.Source.xaml" />
+    <EmbeddedResource Include="../../Controls/DashboardPanel.xaml" LogicalName="DashboardPanel.Source.xaml" />
+    <EmbeddedResource Include="../../Controls/TestResultsPanel.xaml" LogicalName="TestResultsPanel.Source.xaml" />
     <EmbeddedResource Include="../../Controls/TrackMapPanel.xaml"
                       LogicalName="TrackMapPanel.Source.xaml" />
   </ItemGroup>

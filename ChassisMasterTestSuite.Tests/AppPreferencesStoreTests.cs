@@ -17,6 +17,7 @@ public class AppPreferencesStoreTests
             {
                 Language = "en",
                 ThemeMode = "Light",
+                WorkspaceMaterial = "Ebony",
                 Map = new MapPreferences
                 {
                     BasemapEnabled = true,
@@ -28,6 +29,7 @@ public class AppPreferencesStoreTests
             var loaded = AppPreferencesStore.Load();
             Assert.Equal("en", loaded.Language);
             Assert.Equal("Light", loaded.ThemeMode);
+            Assert.Equal("Ebony", loaded.WorkspaceMaterial);
             Assert.True(loaded.Map.BasemapEnabled);
             Assert.Equal("esri-imagery", loaded.Map.SourceId);
             Assert.Equal(0.8, loaded.Map.Opacity, 3);
@@ -52,6 +54,7 @@ public class AppPreferencesStoreTests
                 {"version":1,"language":"zh-CN","themeMode":"Dark","map":{"basemapEnabled":true,"sourceId":"osm","opacity":0.92}}
                 """);
             var loaded = AppPreferencesStore.Load();
+            Assert.Equal("GoldVein", loaded.WorkspaceMaterial);
             Assert.Equal(MapTileSources.DefaultId, loaded.Map.SourceId);
         }
         finally

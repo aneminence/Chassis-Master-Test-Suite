@@ -102,8 +102,7 @@ public partial class TrackMapPanel : UserControl
     private ScottPlot.Plottables.Scatter? _track;
 
     /// <summary>曲线光标对应的车辆位置标记。</summary>
-    private ScottPlot.Plottables.Marker? _cursorMarker;
-    private readonly List<ScottPlot.Plottables.Marker> _compareCursorMarkers = new();
+    private readonly VehicleCursorLayer _vehicleCursors;
     private IReadOnlyList<CompareCursor> _compareCursors = Array.Empty<CompareCursor>();
 
     /// <summary>当前光标样本；null 表示跟最新点。</summary>
@@ -148,6 +147,7 @@ public partial class TrackMapPanel : UserControl
     {
         InitializeComponent();
 
+        _vehicleCursors = new VehicleCursorLayer(this) { IsHitTestVisible = false, ClipToBounds = true };
         BuildPlot();
         _map3D = new TrackMap3DController(Map3DWebView) { ReadLiveSample = () => ReadLiveSample?.Invoke() };
         _map3D.StatusChanged += message => Dispatcher.Invoke(() => Show3DStatus(message));
@@ -186,6 +186,7 @@ public partial class TrackMapPanel : UserControl
         };
 
         PlotHost.Children.Add(_wpfPlot);
+        PlotHost.Children.Add(_vehicleCursors);
         Loaded += (_, _) =>
         {
             RefreshGateCombo();
@@ -211,6 +212,7 @@ public partial class TrackMapPanel : UserControl
             {
                 ApplyBasemapFromPreferences();
                 ApplyDarkStyle();
+                ResetGridCache(); // The same scale may now require a different theme brush.
                 UpdateGridOverlay();
                 _wpfPlot.Refresh();
             }
@@ -309,6 +311,7 @@ public partial class TrackMapPanel : UserControl
         plot.RenderManager.RenderFinished += (_, render) =>
         {
             UpdateGridOverlay();
+            if (Dispatcher.CheckAccess()) _vehicleCursors.InvalidateVisual();
             _tileLayer?.OnRenderFinished(render);
         };
 
@@ -342,12 +345,12 @@ public partial class TrackMapPanel : UserControl
     }
 
     /// <summary>
-    /// Top-right legend so it does not cover Lat/Lon/Alt readout (bottom-right).
+    /// Top-left legend so it does not cover Lat/Lon/Alt readout (bottom-right).
     /// </summary>
     private void ApplyDarkLegendPlacement()
     {
         var legend = _wpfPlot.Plot.Legend;
-        legend.Alignment = ScottPlot.Alignment.UpperRight;
+        legend.Alignment = ScottPlot.Alignment.UpperLeft;
         legend.FontColor = ThemeBrushes.ScottPlot("TextBright", "#C3CBD8");
         legend.FontSize = 11;
         // Nudge away from edges; keep clear of bottom coordinate stack.
@@ -356,8 +359,8 @@ public partial class TrackMapPanel : UserControl
 
     private void UpdateLegendVisibility(bool show)
     {
-        if (show)
-            _wpfPlot.Plot.ShowLegend(ScottPlot.Alignment.UpperRight);
+        if (show || _tracks.Any(track => track.IsVisible))
+            _wpfPlot.Plot.ShowLegend(ScottPlot.Alignment.UpperLeft);
         else
             _wpfPlot.Plot.Legend.IsVisible = false;
 
@@ -588,11 +591,13 @@ public partial class TrackMapPanel : UserControl
         _projection = null;
         _projectionAnchor = null;
         _track = null;
-        _cursorMarker = null;
+        _compareCursors = Array.Empty<CompareCursor>();
         _cursorSample = null;
+        _vehicleCursors.InvalidateVisual();
         _hasData = false;
         _userHasAdjustedView = false;
 
+        ClearRunHighlightPlots();
         _wpfPlot.Plot.Clear();
 
         ApplyDarkStyle();
@@ -697,7 +702,7 @@ public partial class TrackMapPanel : UserControl
 
         _cursorSample = sample;
         _compareCursors = Array.Empty<CompareCursor>();
-        if (!_is3DMode) UpdateCursorMarker(refresh: true);
+        if (!_is3DMode) _vehicleCursors.InvalidateVisual();
         UpdateCoordinateReadout();
         // SetCursor already clears comparison state in both the controller and JS.
         _map3D?.SetCursor(sample, animateMap, nextSample, fraction);
@@ -744,10 +749,24 @@ public partial class TrackMapPanel : UserControl
     {
         _compareCursors = cursors ?? Array.Empty<CompareCursor>();
         _cursorSample = _compareCursors.Count > 0 ? _compareCursors[0].Sample : null;
-        UpdateCursorMarker(refresh: true);
+        _vehicleCursors.InvalidateVisual();
         UpdateCoordinateReadout();
         _map3D?.SetCompareCursors(_compareCursors);
         CenterCurrentVehicle();
+    }
+
+    private void GateToolsToggle_Click(object sender, RoutedEventArgs e)
+    {
+        GateToolbarPanel.Visibility = GateToolbarPanel.Visibility == Visibility.Visible
+            ? Visibility.Collapsed : Visibility.Visible;
+        UpdateGateToolsLabel();
+    }
+
+    private void UpdateGateToolsLabel()
+    {
+        bool open = GateToolbarPanel.Visibility == Visibility.Visible;
+        GateToolsToggle.Content = Loc.T("Layout.Gates") + (open ? "  ▴" : "  ▾");
+        GateToolsToggle.SetResourceReference(BorderBrushProperty, open ? "AccentBrush" : "ToolButtonBorder");
     }
 
     private void Mode2DButton_Click(object sender, RoutedEventArgs e) => SetMapMode(false);
@@ -766,6 +785,7 @@ public partial class TrackMapPanel : UserControl
         Map2DHost.Visibility = use3D ? Visibility.Collapsed : Visibility.Visible;
         Map3DHost.Visibility = use3D ? Visibility.Visible : Visibility.Collapsed;
         Map2DToolbar.Visibility = use3D ? Visibility.Collapsed : Visibility.Visible;
+        ShowGridDistances.Visibility = Map2DToolbar.Visibility;
         Map3DToolbar.Visibility = use3D ? Visibility.Visible : Visibility.Collapsed;
         Mode2DButton.IsEnabled = use3D;
         Mode3DButton.IsEnabled = !use3D;
@@ -782,7 +802,8 @@ public partial class TrackMapPanel : UserControl
                 _live3DTracks = null;
                 Rebuild(live);
             }
-            UpdateCursorMarker(refresh: true);
+            _wpfPlot.Refresh();
+            _vehicleCursors.InvalidateVisual();
             _tileLayer?.Invalidate(force: true);
         }
     }
@@ -919,6 +940,7 @@ public partial class TrackMapPanel : UserControl
 
         var projection = _projection!;
 
+        ClearRunHighlightPlots();
         _wpfPlot.Plot.Clear();
         ApplyDarkStyle();
         // Clear 后部分轴设置会丢，必须重套，否则多轨时比例/取景异常
@@ -993,8 +1015,7 @@ public partial class TrackMapPanel : UserControl
         EmptyHint.Visibility = Visibility.Collapsed;
         UpdateCoordinateReadout();
 
-        _cursorMarker = null;
-        UpdateCursorMarker(refresh: false);
+        _vehicleCursors.InvalidateVisual();
 
         if (!_userHasAdjustedView)
         {
@@ -1037,6 +1058,21 @@ public partial class TrackMapPanel : UserControl
         {
             MarkUserAdjustedView();
         }
+    }
+
+    private void ZoomMap_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_hasData || _is3DMode) return;
+        MarkUserAdjustedView();
+        var limits = _wpfPlot.Plot.Axes.GetLimits();
+        var factor = sender == ZoomIn ? .8 : 1.25;
+        var x = (limits.Left + limits.Right) / 2;
+        var y = (limits.Bottom + limits.Top) / 2;
+        var dx = (limits.Right - limits.Left) * factor / 2;
+        var dy = (limits.Top - limits.Bottom) * factor / 2;
+        if (!double.IsFinite(dx + dy) || Math.Min(dx, dy) < .01 || Math.Max(dx, dy) > 50_000_000) return;
+        _wpfPlot.Plot.Axes.SetLimits(x - dx, x + dx, y - dy, y + dy);
+        _wpfPlot.Refresh();
     }
 
     private void WpfPlot_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -1151,66 +1187,38 @@ public partial class TrackMapPanel : UserControl
     }
 
 
-    /// <summary>
-    /// 在轨迹上画金色车辆标记；Rebuild 之后也要再调用（Clear 会抹掉）。
-    /// </summary>
-    private void UpdateCursorMarker(bool refresh)
+    /// <summary>曲线光标联动时只移动标记。跟随、缩放和平移改变视口后重新投影。</summary>
+    private sealed class VehicleCursorLayer(TrackMapPanel map) : FrameworkElement
     {
-        if (_cursorMarker is not null)
+        protected override void OnRender(DrawingContext dc)
         {
-            _wpfPlot.Plot.Remove(_cursorMarker);
-            _cursorMarker = null;
-        }
-        foreach (var marker in _compareCursorMarkers)
-            _wpfPlot.Plot.Remove(marker);
-        _compareCursorMarkers.Clear();
+            if (!map._hasData || map._projection is not { } projection ||
+                !PlotViewport.TryGet(map._wpfPlot, this, out var view)) return;
 
-        if (_projection is not null && _hasData && _compareCursors.Count > 0)
-        {
-            foreach (var cursor in _compareCursors)
+            void Draw(VehicleSample sample, string? color)
             {
-                if (!TrackProjection.IsValidGps(cursor.Sample) || !IsSampleVisible(cursor.Sample))
-                    continue;
-                var (cx, cy) = _projection.ToMeters(cursor.Sample.Latitude, cursor.Sample.Longitude);
-                var marker = _wpfPlot.Plot.Add.Marker(cx, cy);
-                marker.Size = 17;
-                marker.Shape = ScottPlot.MarkerShape.FilledCircle;
-                marker.Color = ScottPlot.Color.FromHex(cursor.ColorHex);
-                marker.MarkerLineColor = ScottPlot.Colors.Black.WithAlpha(0.9);
-                marker.MarkerLineWidth = 2;
-                _compareCursorMarkers.Add(marker);
+                if (!TrackProjection.IsValidGps(sample) || !map.IsSampleVisible(sample)) return;
+                var (x, y) = projection.ToMeters(sample.Latitude, sample.Longitude);
+                var center = new Point(view.ProjectX(x), view.ProjectY(y));
+                if (!view.Bounds.Contains(center)) return;
+                if (color is null)
+                    dc.DrawEllipse(ThemeBrushes.Accent(), null, center, 8, 8);
+                else
+                {
+                    var ink = ScottPlot.Color.FromHex(color);
+                    var fill = new SolidColorBrush(Color.FromArgb(ink.A, ink.R, ink.G, ink.B));
+                    dc.DrawEllipse(fill, new Pen(Brushes.Black, 2), center, 8.5, 8.5);
+                }
             }
-            if (refresh)
-                _wpfPlot.Refresh();
-            return;
+
+            if (map._compareCursors.Count > 0)
+            {
+                foreach (var cursor in map._compareCursors)
+                    Draw(cursor.Sample, cursor.ColorHex);
+            }
+            else if (map._cursorSample is { } sample)
+                Draw(sample, null);
         }
-
-        if (_cursorSample is null ||
-            _projection is null ||
-            !_hasData ||
-            !TrackProjection.IsValidGps(_cursorSample) || !IsSampleVisible(_cursorSample))
-        {
-            if (refresh)
-                _wpfPlot.Refresh();
-            return;
-        }
-
-        var (x, y) = _projection.ToMeters(
-            _cursorSample.Latitude,
-            _cursorSample.Longitude);
-
-        _cursorMarker = _wpfPlot.Plot.Add.Marker(x, y);
-        _cursorMarker.Size = 16;
-        _cursorMarker.Shape =
-            ScottPlot.MarkerShape.FilledCircle;
-        _cursorMarker.Color =
-            ThemeBrushes.ScottPlot("AccentBrush");
-        _cursorMarker.MarkerLineColor =
-            ThemeBrushes.ScottPlot("AccentBrush").WithAlpha(0.85);
-        _cursorMarker.MarkerLineWidth = 1.5f;
-
-        if (refresh)
-            _wpfPlot.Refresh();
     }
 
     private bool IsSampleVisible(VehicleSample sample)
@@ -1264,6 +1272,12 @@ public partial class TrackMapPanel : UserControl
     ///     所以平移时它一动不动（这正是用户要的"核对尺寸"参照）。
     ///     只有缩放导致"每像素多少米"变化时，间距才跟着变。
     /// </summary>
+    private void GridDistances_Changed(object sender, RoutedEventArgs e)
+    {
+        ResetGridCache();
+        UpdateGridOverlay();
+    }
+
     private void UpdateGridOverlay()
     {
         if (_updatingGrid)
@@ -1271,7 +1285,10 @@ public partial class TrackMapPanel : UserControl
             return;
         }
 
+        PositionRunBadges();
         var width = GridOverlay.ActualWidth;
+        MapCoordinates.Orientation = width >= 505 ? Orientation.Horizontal : Orientation.Vertical;
+        MapScale.Visibility = _hasData && width > 290 && ShowGridDistances.IsChecked != true ? Visibility.Visible : Visibility.Collapsed;
         var height = GridOverlay.ActualHeight;
 
         if (width < 1.0 || height < 1.0)
@@ -1315,6 +1332,11 @@ public partial class TrackMapPanel : UserControl
             groundMetersPerPixel * GridTargetPixels);
 
         var spacing = step / groundMetersPerPixel;
+        if (double.IsFinite(spacing) && spacing > 0)
+        {
+            MapScaleLabel.Text = TrackProjection.FormatDistance(step);
+            MapScaleRule.Width = spacing;
+        }
 
         if (spacing < 6.0)
         {
@@ -1335,9 +1357,7 @@ public partial class TrackMapPanel : UserControl
         {
             GridOverlay.Children.Clear();
 
-            var lineBrush = ThemeBrushes.Brush("SurfaceElevated");
-
-            var edgeBrush = ThemeBrushes.Brush("MenuItemSelectedBackground");
+            var lineBrush = ThemeBrushes.Brush("MapGridLine");
 
             var labelBrush = ThemeBrushes.TextMuted();
 
@@ -1353,11 +1373,11 @@ public partial class TrackMapPanel : UserControl
                         Y1 = 0.0,
                         X2 = x,
                         Y2 = height,
-                        Stroke = i == 0 ? edgeBrush : lineBrush,
+                        Stroke = lineBrush,
                         StrokeThickness = 1.0
                     });
 
-                if (i > 0)
+                if (i > 0 && ShowGridDistances.IsChecked == true)
                 {
                     var label = new TextBlock
                     {
@@ -1386,11 +1406,11 @@ public partial class TrackMapPanel : UserControl
                         Y1 = y,
                         X2 = width,
                         Y2 = y,
-                        Stroke = j == 0 ? edgeBrush : lineBrush,
+                        Stroke = lineBrush,
                         StrokeThickness = 1.0
                     });
 
-                if (j > 0)
+                if (j > 0 && ShowGridDistances.IsChecked == true)
                 {
                     var label = new TextBlock
                     {
@@ -1570,8 +1590,48 @@ public partial class TrackMapPanel : UserControl
         "#5AC8C8", "#E05252", "#D8D84A", ThemeBrushes.Hex("AccentBrush", "#C8A34A")
     };
 
+    private readonly List<(double X, double Y, Border Label, bool Selected)> _badges = new();
+
+    private (double X, double Y, double Right, double Top, double Width, double Height)? _badgeViewport;
+    private static readonly double[] BadgeOffsets = [-37, 13, -64];
+
+    private void PositionRunBadges()
+    {
+        if (_badges.Count == 0) return;
+        var limits = _wpfPlot.Plot.Axes.GetLimits();
+        var w = RunBadges.ActualWidth;
+        var h = RunBadges.ActualHeight;
+        var viewport = (limits.Left, limits.Bottom, limits.Right, limits.Top, w, h);
+        if (_badgeViewport == viewport) return;
+        _badgeViewport = viewport;
+        var occupied = new List<Rect> { new(w - 52, 0, 52, 86), new(0, 0, 135, 42) };
+        foreach (var (x, y, label, _) in _badges)
+        {
+            double px = w * (x - limits.Left) / (limits.Right - limits.Left);
+            double py = h * (limits.Top - y) / (limits.Top - limits.Bottom);
+            bool placed = false;
+            if (px >= 0 && px <= w && py >= 0 && py <= h)
+            {
+                foreach (double offset in BadgeOffsets)
+                {
+                    var box = new Rect(px - 18, py + offset, 36, 24);
+                    if (box.Left < 0 || box.Right > w || box.Top < 0 || box.Bottom > h || occupied.Any(box.IntersectsWith)) continue;
+                    Canvas.SetLeft(label, box.Left + 2);
+                    Canvas.SetTop(label, box.Top + 1);
+                    occupied.Add(box);
+                    placed = true;
+                    break;
+                }
+            }
+            label.Visibility = placed ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
     private void ClearRunHighlightPlots()
     {
+        _badgeViewport = null;
+        _badges.Clear();
+        RunBadges.Children.Clear();
         foreach (var p in _runHighlightPlots)
             _wpfPlot.Plot.Remove(p);
         _runHighlightPlots.Clear();
@@ -1640,10 +1700,32 @@ public partial class TrackMapPanel : UserControl
             scatter.LineWidth = selected ? 10.0f : (dimOthers ? 6.0f : 8.0f);
             scatter.MarkerStyle.IsVisible = false;
             var src = string.IsNullOrWhiteSpace(annotated.SourceLabel) ? "" : annotated.SourceLabel + " · ";
-            scatter.LegendText = $"{src}Run {run.RunNumber}";
+            if (_runHighlights.Count <= 16 || selected)
+            {
+                var ink = (Brush)new BrushConverter().ConvertFromString(colorHex)!;
+                var text = new TextBlock
+                {
+                    Text = $"{run.RunNumber:00}", FontFamily = new FontFamily("Consolas"),
+                    FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center, FontSize = 13
+                };
+                var label = new Border { Width = 32, Height = 22, Child = text, BorderBrush = ink,
+                    BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4) };
+                if (selected) { label.Background = ink; text.Foreground = Brushes.Black; }
+                else
+                {
+                    label.SetResourceReference(Border.BackgroundProperty, "WorkspaceFlyout");
+                    text.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+                }
+                RunBadges.Children.Add(label);
+                _badges.Add((xa[xa.Length / 2], ya[ya.Length / 2], label, selected));
+            }
+            scatter.LegendText = _runHighlights.Count > 16 ? $"{src}Run {run.RunNumber}" : "";
             _runHighlightPlots.Add(scatter);
         }
 
+        _badges.Sort((a, b) => b.Selected.CompareTo(a.Selected));
+        PositionRunBadges();
         UpdateLegendVisibility(_tracks.Count(track => track.IsVisible) > 1 || _runHighlightPlots.Count > 0);
         _wpfPlot.Refresh();
     }
@@ -1862,12 +1944,11 @@ public partial class TrackMapPanel : UserControl
 
     private void ApplyBasemapFromPreferences()
     {
-        // Reveal the acrylic backdrop only in Glass mode without imagery.
+        // Use the same workspace tint as the other panes while the map grid is visible.
         // Keep a solid backing beneath tiles, including while they are loading.
         MapSurface?.SetResourceReference(Border.BackgroundProperty,
-            ThemeManager.CurrentMode == AppThemeMode.Glass &&
             !AppearanceService.Preferences.Map.BasemapEnabled
-                ? "CardBackground"
+                ? "WorkspaceInset"
                 : "MapCanvasBackground");
         _tileLayer?.ApplyPreferences();
         _map3D?.SetImagery(AppearanceService.CurrentMapSource());
@@ -1887,7 +1968,11 @@ public partial class TrackMapPanel : UserControl
         // Title texts in XAML that we can reach by name where present.
         if (TitleText is not null)
             TitleText.Text = Loc.T("Map.Title");
+        UpdateGateToolsLabel();
             ApplyMaximizeChrome();
+        ShowGridDistances.Content = Loc.Language == Loc.ZhCn ? "网格距离标注" : "Grid distances";
+        ZoomIn.ToolTip = Loc.Language == Loc.ZhCn ? "放大地图" : "Zoom in";
+        ZoomOut.ToolTip = Loc.Language == Loc.ZhCn ? "缩小地图" : "Zoom out";
         if (Mode2DButton is not null)
             Mode2DButton.ToolTip = Loc.T("Map.Mode2DTip");
         if (Mode3DButton is not null)
