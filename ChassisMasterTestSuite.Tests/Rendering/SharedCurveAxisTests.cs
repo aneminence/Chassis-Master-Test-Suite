@@ -52,6 +52,62 @@ public sealed class SharedCurveAxisTests
     }
 
     [Fact]
+    public void ZoomPreviewPreservesPeaksOrderAndRestoresOriginalLines()
+    {
+        using var plot = new Plot();
+        var xs = Enumerable.Range(0, 12000).Select(i => (double)i).ToArray();
+        var ys = new double[xs.Length];
+        ys[2500] = 12;
+        ys[2501] = -8;
+        var a = plot.Add.Scatter(xs, ys);
+        a.LinePattern = CurveInk.Pattern(1);
+        a.LegendText = "First";
+        var b = plot.Add.Scatter(xs, xs);
+        var marker = plot.Add.VerticalLine(2500);
+        var gesture = new CurveGesturePreview();
+        gesture.Show(plot, 960);
+        var first = Assert.IsType<ScottPlot.Plottables.Scatter>(plot.PlottableList[0]);
+        Assert.NotSame(a, first);
+        Assert.NotSame(b, plot.PlottableList[1]);
+        Assert.Same(marker, plot.PlottableList[2]);
+        Assert.Equal(a.LinePattern, first.LinePattern);
+        Assert.Equal(a.Color, first.Color);
+        Assert.Equal(a.LegendText, first.LegendText);
+        var points = first.Data.GetScatterPoints();
+        Assert.InRange(points.Count, 4, 960);
+        Assert.Equal(xs[0], points[0].X);
+        Assert.Equal(xs[^1], points[^1].X);
+        Assert.Equal(new[] { 12d, -8d }, points.Where(p => p.Y != 0).Select(p => p.Y));
+        Assert.Equal(xs.Length, a.Data.GetScatterPoints().Count);
+
+        gesture.Restore();
+        gesture.Restore();
+        Assert.Same(a, plot.PlottableList[0]);
+        Assert.Same(b, plot.PlottableList[1]);
+        Assert.Same(marker, plot.PlottableList[2]);
+    }
+
+    [Fact]
+    public void ZoomKeepsShortAndGappedSeriesAndDoesNotResurrectRemovedCurves()
+    {
+        using var plot = new Plot();
+        var xs = Enumerable.Range(0, 3000).Select(i => (double)i).ToArray();
+        var ys = new double[xs.Length];
+        ys[50] = double.NaN;
+        var gap = plot.Add.Scatter(xs, ys);
+        var small = plot.Add.Scatter(xs[..10], xs[..10]);
+        var dense = plot.Add.Scatter(xs, xs);
+        var gesture = new CurveGesturePreview();
+        gesture.Show(plot, 960);
+        Assert.Same(gap, plot.PlottableList[0]);
+        Assert.Same(small, plot.PlottableList[1]);
+        Assert.NotSame(dense, plot.PlottableList[2]);
+        plot.Clear();
+        gesture.Restore();
+        Assert.Empty(plot.PlottableList);
+    }
+
+    [Fact]
     public void SameSourceSameColorEvenWhenChannelsDiffer()
     {
         foreach (bool light in new[] {false, true})

@@ -216,9 +216,9 @@ public partial class MainWindow : Window
     /// <summary>
     /// 中键平移 / 右键缩放进行中：跳过 RefreshPlot，避免 10 Hz Clear 把手势锁死。
     /// </summary>
-    private int _activeManualAxisGestures;
     private PlotDefinition? _manualAxisGesturePlot;
     private bool _syncingSharedX;
+    private readonly CurveGesturePreview _gesturePreview = new();
 
     /// <summary>
     /// SuspendAutoScale 时程序化改勾选，不要顺带触发 RefreshAllPlots。
@@ -3824,7 +3824,8 @@ public partial class MainWindow : Window
             if (!Dispatcher.CheckAccess() || plot.WpfPlot != wpfPlot) return;
             // Zoom, resize and live samples can all change the data-to-screen transform.
             plot.CursorLayer.InvalidateVisual();
-            PublishCursorAxis(plot);
+            if (_manualAxisGesturePlot is null || _manualAxisGesturePlot == plot)
+                PublishCursorAxis(plot);
         };
         wpfPlot.Focusable = true;
         wpfPlot.SizeChanged += (_, _) => UpdateLegendSpace(plot);
@@ -4006,7 +4007,7 @@ public partial class MainWindow : Window
             var history = GetHistorySnapshot();
 
             // 手动平移/缩放时不要 Clear+重建，否则像「缩放被锁定」
-            if (_activeManualAxisGestures == 0)
+            if (_manualAxisGesturePlot is null)
             {
                 var rebuild =
                     force
@@ -4818,15 +4819,21 @@ public partial class MainWindow : Window
         {
             if (!wpfPlot.IsMouseCaptured)
                 FinishCurveDrag(plot, null);
+            if (_manualAxisGesturePlot != plot) return;
+            // ScottPlot can release capture before handling its final mouse-up.
+            // Let that event finish first, but also recover from interrupted drags.
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (_manualAxisGesturePlot == plot && !wpfPlot.IsMouseCaptureWithin)
+                    EndManualAxisGesture();
+            }, System.Windows.Threading.DispatcherPriority.Input);
         };
 
         wpfPlot.MouseMove += (_, e) =>
         {
-            if (e.MiddleButton == MouseButtonState.Pressed ||
-                e.RightButton == MouseButtonState.Pressed)
-            {
+            if (_manualAxisGesturePlot == plot &&
+                (e.MiddleButton == MouseButtonState.Pressed || e.RightButton == MouseButtonState.Pressed))
                 SyncSharedXAxis(plot);
-            }
 
             if (!plot.IsSelectingRange ||
                 e.LeftButton != MouseButtonState.Pressed)
@@ -4847,7 +4854,7 @@ public partial class MainWindow : Window
             if (e.ChangedButton == MouseButton.Middle ||
                 e.ChangedButton == MouseButton.Right)
             {
-                EndManualAxisGesture();
+                if (_manualAxisGesturePlot == plot) EndManualAxisGesture();
                 return;
             }
 
@@ -4889,8 +4896,8 @@ public partial class MainWindow : Window
 
         wpfPlot.MouseLeave += (_, _) =>
         {
-            // 拖出控件时也结束手势，避免计数卡死导致曲线永不刷新
-            if (_activeManualAxisGestures > 0)
+            // 子控件仍捕获鼠标时，跨过绘图区边缘也继续拖动。
+            if (_manualAxisGesturePlot == plot && !wpfPlot.IsMouseCaptureWithin)
                 EndManualAxisGesture();
 
             if (!wpfPlot.IsMouseCaptured)
@@ -4977,33 +4984,38 @@ public partial class MainWindow : Window
 
     private void BeginManualAxisGesture(PlotDefinition plot)
     {
+        if (_manualAxisGesturePlot == plot) return;
+        if (_manualAxisGesturePlot is not null) EndManualAxisGesture();
         _manualAxisGesturePlot = plot;
-        _activeManualAxisGestures++;
+        foreach (var row in _plots)
+            if (row.WpfPlot is { } view && IsCurveInView(view))
+                _gesturePreview.Show(view.Plot, view.ActualWidth);
     }
-
 
     private void EndManualAxisGesture()
     {
-        if (_activeManualAxisGestures > 0)
-            _activeManualAxisGestures--;
-
-        // 手势结束立刻锁定当前轴范围，避免下一帧 Refresh 读到被冲掉的 GetLimits
-        if (_activeManualAxisGestures == 0)
-        {
-            if (_manualAxisGesturePlot is not null)
-                SyncSharedXAxis(_manualAxisGesturePlot);
-            _manualAxisGesturePlot = null;
-            CaptureLockedLimitsFromPlots();
-            // 视野变了但样本指纹可能未变：强制下一拍按新可见窗降采样
-            _forcePlotRebuild = true;
-        }
+        if (_manualAxisGesturePlot is not { } source) return;
+        _gesturePreview.Restore();
+        SyncSharedXAxis(source);
+        _manualAxisGesturePlot = null;
+        // Rebuild from the full history on the next UI tick, even for unchanged files.
+        _forcePlotRebuild = true;
+        foreach (var row in _plots)
+            if (row.WpfPlot is { } view && IsCurveInView(view)) view.Refresh();
     }
 
+    private bool IsCurveInView(ScottPlot.WPF.WpfPlot view)
+    {
+        double height = PlotScrollViewer.ViewportHeight;
+        if (!view.IsVisible || height <= 0) return false;
+        double top = view.TranslatePoint(new Point(), PlotScrollViewer).Y;
+        if (top >= height || top + view.ActualHeight <= 0) return false;
+        if (top >= 0 && top + view.ActualHeight <= height) return true;
+        // A clipped row may expose only the padding above or below its grid.
+        return !PlotViewport.TryGet(view, PlotScrollViewer, out var viewport) ||
+               (viewport.Bounds.Top < height && viewport.Bounds.Bottom > 0);
+    }
 
-    /// <summary>
-    /// Copy source plot X limits (Left/Right) to every other plot; keep each plot's Y.
-    /// Updates LockedLimits so 10 Hz refresh and yellow cursors stay X-aligned.
-    /// </summary>
     // Downsampling, missing channels and per-run filtering may yield different extrema.
     // Share their union on auto-fit, and the existing viewport on a manual X lock.
     private void AlignCurveRanges()
@@ -5032,59 +5044,31 @@ public partial class MainWindow : Window
 
     private void SyncSharedXAxis(PlotDefinition source)
     {
-        if (_syncingSharedX || source.WpfPlot is null || _plots.Count < 2)
+        if (_syncingSharedX || source.WpfPlot is null) return;
+        var src = source.WpfPlot.Plot.Axes.GetLimits();
+        if (!double.IsFinite(src.Left) || !double.IsFinite(src.Right) || src.Right <= src.Left)
             return;
-
-        var srcLimits = source.WpfPlot.Plot.Axes.GetLimits();
-        if (double.IsInfinity(srcLimits.Left) ||
-            double.IsInfinity(srcLimits.Right) ||
-            double.IsNaN(srcLimits.Left) ||
-            double.IsNaN(srcLimits.Right) ||
-            srcLimits.Right <= srcLimits.Left)
-        {
-            return;
-        }
 
         _syncingSharedX = true;
         try
         {
-            source.LockedLimits = srcLimits;
-            source.DataRange = (srcLimits.Left, srcLimits.Right);
-
-            foreach (var plot in _plots)
+            source.LockedLimits = src;
+            source.DataRange = (src.Left, src.Right);
+            foreach (var row in _plots)
             {
-                if (plot.WpfPlot is null)
-                    continue;
+                if (row == source || row.WpfPlot is not { } view) continue;
+                var current = view.Plot.Axes.GetLimits();
+                bool changed = current.Left != src.Left || current.Right != src.Right;
+                var limits = new ScottPlot.AxisLimits(src.Left, src.Right, current.Bottom, current.Top);
+                row.LockedLimits = limits;
+                row.DataRange = (src.Left, src.Right);
+                if (!changed) continue;
 
-                if (ReferenceEquals(plot, source))
-                {
-                    ApplyPlotOverlays(plot);
-                    continue;
-                }
-
-                var cur = plot.WpfPlot.Plot.Axes.GetLimits();
-                var bottom = cur.Bottom;
-                var top = cur.Top;
-                if (double.IsInfinity(bottom) || double.IsInfinity(top) ||
-                    double.IsNaN(bottom) || double.IsNaN(top) || top <= bottom)
-                {
-                    bottom = srcLimits.Bottom;
-                    top = srcLimits.Top;
-                }
-
-                plot.WpfPlot.Plot.Axes.SetLimits(
-                    srcLimits.Left,
-                    srcLimits.Right,
-                    bottom,
-                    top);
-                plot.DataRange = (srcLimits.Left, srcLimits.Right);
-                plot.LockedLimits = new ScottPlot.AxisLimits(
-                    srcLimits.Left,
-                    srcLimits.Right,
-                    bottom,
-                    top);
-                ApplyPlotOverlays(plot);
-                plot.WpfPlot.Refresh();
+                // The annotations are already in data coordinates. A viewport
+                // change does not invalidate gates, run spans, cut marks or cursor data.
+                view.Plot.Axes.SetLimitsX(src.Left, src.Right);
+                if (_manualAxisGesturePlot is null || IsCurveInView(view))
+                    view.Refresh();
             }
         }
         finally
